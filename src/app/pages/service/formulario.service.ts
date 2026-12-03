@@ -97,6 +97,10 @@ export class FormularioService {
         return this.apiService.get<Formulario[]>(this.formulariosEndpoint);
     }
 
+    getFormulariosByProyecto(proyectoId: number): Observable<Formulario[]> {
+        return this.apiService.get<Formulario[]>(`${this.formulariosEndpoint}/proyecto/${proyectoId}`);
+    }
+
     getFormularioById(id: number): Observable<Formulario> {
         return this.apiService.getById<Formulario>(this.formulariosEndpoint, id);
     }

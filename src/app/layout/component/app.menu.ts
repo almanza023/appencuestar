@@ -97,6 +97,15 @@ export class AppMenu implements OnInit {
                 ]
             },
             {
+                label: 'Reportes',
+                items: [
+                    { label: 'Encuestas', icon: 'pi pi-fw pi-chart-bar', routerLink: ['/pages/reportes/encuestas'] },
+                    { label: 'Observaciones', icon: 'pi pi-fw pi-comments', routerLink: ['/pages/reportes/observaciones'] },
+                    { label: 'Estadísticas', icon: 'pi pi-fw pi-chart-pie', routerLink: ['/pages/reportes/estadisticas'] },
+                    { label: 'Dashboard', icon: 'pi pi-fw pi-microsoft', routerLink: ['/pages/reportes/dashboard'] }
+                ]
+            },
+            {
                 label: 'Configuración',
                 items: [
                     { label: 'Mi Perfil', icon: 'pi pi-fw pi-id-card', routerLink: ['/pages/mi-perfil'] },

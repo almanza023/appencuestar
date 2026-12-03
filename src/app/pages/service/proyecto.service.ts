@@ -41,6 +41,10 @@ export class ProyectoService {
         return this.apiService.get<Proyecto[]>(this.endpoint);
     }
 
+    getAsignados(usuarioId: number): Observable<Proyecto[]> {
+        return this.apiService.post<Proyecto[]>(`${this.endpoint}/asignados`, { usuario_id: usuarioId });
+    }
+
     getById(id: number): Observable<Proyecto> {
         return this.apiService.getById<Proyecto>(this.endpoint, id);
     }

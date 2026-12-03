@@ -2,6 +2,7 @@ import { Component, computed, OnInit, signal, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Table, TableModule } from 'primeng/table';
+import { TableLazyLoadEvent } from 'primeng/types/table';
 import { ButtonModule } from 'primeng/button';
 import { RippleModule } from 'primeng/ripple';
 import { ToastModule } from 'primeng/toast';
@@ -15,12 +16,14 @@ import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { TooltipModule } from 'primeng/tooltip';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { FotografiaObservacion, FotografiaObservacionService } from '@/app/pages/service/fotografia-observacion.service';
-import { Observacion, ObservacionService } from '@/app/pages/service/observacion.service';
+import { FiltroObservacionesPayload, Observacion, ObservacionService } from '@/app/pages/service/observacion.service';
 import { DepartamentoSelectComponent } from '@/app/shared/components/departamento-select/departamento-select.component';
 import { MunicipioSelectComponent } from '@/app/shared/components/municipio-select/municipio-select.component';
 import { CentroPobladoSelectComponent } from '@/app/shared/components/centro-poblado-select/centro-poblado-select.component';
 import { EncuestadorSelectComponent } from '@/app/shared/components/encuestador-select/encuestador-select.component';
+import { EstadoSelectComponent } from '@/app/shared/components/estado-select/estado-select.component';
 import * as XLSX from 'xlsx';
+import { forkJoin } from 'rxjs';
 
 @Component({
     selector: 'app-observaciones',
@@ -43,7 +46,8 @@ import * as XLSX from 'xlsx';
         DepartamentoSelectComponent,
         MunicipioSelectComponent,
         CentroPobladoSelectComponent,
-        EncuestadorSelectComponent
+        EncuestadorSelectComponent,
+        EstadoSelectComponent
     ],
     template: `
         <p-toast />
@@ -90,6 +94,49 @@ import * as XLSX from 'xlsx';
             </div>
         </div>
 
+        @if (formularioContextoNombre()) {
+            <div class="mb-4 rounded-xl border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 px-4 py-3 text-blue-800 dark:text-blue-200 flex items-center gap-2">
+                <i class="pi pi-filter"></i>
+                <span class="text-sm font-medium">Filtro activo por formulario: {{ formularioContextoNombre() }}</span>
+            </div>
+        }
+
+        <div class="bg-surface-0 dark:bg-surface-900 border border-surface-200 dark:border-surface-700 rounded-xl p-4 mb-5">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                    <label class="block mb-2 font-semibold">Departamento</label>
+                    <app-departamento-select [ngModel]="filtroDepartamentoId()" (ngModelChange)="onFiltroDepartamentoChange($event)"></app-departamento-select>
+                </div>
+                <div>
+                    <label class="block mb-2 font-semibold">Municipio</label>
+                    <app-municipio-select
+                        [departamentoId]="filtroDepartamentoId()"
+                        [ngModel]="filtroMunicipioId()"
+                        (ngModelChange)="onFiltroMunicipioChange($event)"
+                    ></app-municipio-select>
+                </div>
+                <div>
+                    <label class="block mb-2 font-semibold">Centro Poblado</label>
+                    <app-centro-poblado-select
+                        [municipioId]="filtroMunicipioId()"
+                        [ngModel]="filtroCentroPobladoId()"
+                        (ngModelChange)="filtroCentroPobladoId.set($event)"
+                    ></app-centro-poblado-select>
+                </div>
+                <div class="flex items-end">
+                    <div class="w-full rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-50 dark:bg-surface-800 px-3 py-2 text-sm">
+                        <div class="font-semibold mb-1">Formulario (Topbar)</div>
+                        <div>{{ formularioContextoNombre() || 'Sin formulario seleccionado' }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-surface-200 dark:border-surface-700">
+                <p-button label="Buscar" icon="pi pi-search" severity="primary" [disabled]="!formularioContextoId()" (onClick)="buscarObservacionesConFiltros()"></p-button>
+                <p-button label="Limpiar filtros" icon="pi pi-times" severity="secondary" [outlined]="true" (onClick)="limpiarFiltrosConsulta()"></p-button>
+            </div>
+        </div>
+
         <p-toolbar styleClass="mb-4">
             <ng-template #start>
                 <p-button label="Nueva observación" icon="pi pi-plus" severity="secondary" class="mr-2" (onClick)="openNewObservacion()" />
@@ -103,6 +150,7 @@ import * as XLSX from 'xlsx';
                 />
             </ng-template>
             <ng-template #end>
+                <p-button label="Importar JSON" icon="pi pi-upload" severity="info" class="mr-2" (onClick)="openImportJsonDialog()" />
                 <p-button label="Exportar Excel" icon="pi pi-file-excel" severity="success" (onClick)="exportExcel()" />
             </ng-template>
         </p-toolbar>
@@ -110,7 +158,12 @@ import * as XLSX from 'xlsx';
         <p-table
             #dtObservaciones
             [value]="observaciones()"
-            [rows]="8"
+            [lazy]="true"
+            [lazyLoadOnInit]="false"
+            (onLazyLoad)="onLazyLoadObservaciones($event)"
+            [totalRecords]="totalRecords()"
+            [first]="first()"
+            [rows]="rows()"
             [paginator]="true"
             [globalFilterFields]="['id', 'encuesta_id', 'encuestador_id', 'manzana', 'predio', 'descripcion', 'estado_id']"
             dataKey="id"
@@ -118,7 +171,7 @@ import * as XLSX from 'xlsx';
             [rowHover]="true"
             [showCurrentPageReport]="true"
             currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} observaciones"
-            [rowsPerPageOptions]="[8, 16, 32]"
+            [rowsPerPageOptions]="[10, 25, 50]"
             [loading]="loadingObservaciones()"
             filterDisplay="row"
             [tableStyle]="{ 'min-width': '76rem' }"
@@ -172,16 +225,21 @@ import * as XLSX from 'xlsx';
                     <td style="width: 3rem"><p-tableCheckbox [value]="o" /></td>
                     <td>{{ o.id }}</td>
 
-                    <td>{{ o.encuestador?.nombres+ ' ' + o.encuestador?.apellidos }}</td>
+                    <td>{{ getEncuestadorNombre(o) }}</td>
                     <td>{{ o.departamento?.nombre || '-' }}</td>
                     <td>{{ o.municipio?.nombre || '-' }}</td>
                     <td>{{ o.centro_poblado?.nombre || '-' }}</td>
                     <td class="uppercase">{{ o.manzana || '-' }}</td>
                     <td class="uppercase">{{ o.predio || '-' }}</td>
-                    <td>{{ o.descripcion }}</td>
+                    <td>{{ o.descripcion || '-' }}</td>
                     <td>{{ formatFechaSincronizacion(o.created_at) }}</td>
-                    <td>{{ o.estado?.nombre || '' }}</td>
+                    <td>{{ o.estado?.nombre || getEstadoNombre(o.estado_id) }}</td>
                     <td>
+                        <p-button icon="pi pi-file-pdf" label="Descargar PDF" class="mr-2" severity="secondary" [outlined]="true"
+                            (click)="descargarReporte(o)"
+                            pTooltip="Descargar PDF" tooltipPosition="top"
+                            [loading]="descargandoIds().has(o.id!)"
+                            [disabled]="descargandoIds().has(o.id!)" />
                         <p-button icon="pi pi-images" class="mr-2" severity="help" [rounded]="true" [outlined]="true" (click)="openFotografiasTablaDialog(o)" pTooltip="Ver fotografías" tooltipPosition="top" />
                         <p-button icon="pi pi-pencil" class="mr-2" [rounded]="true" [outlined]="true" (click)="editObservacion(o)" pTooltip="Editar" tooltipPosition="top" />
                         <p-button icon="pi pi-trash" severity="danger" [rounded]="true" [outlined]="true" (click)="deleteObservacion(o)" pTooltip="Eliminar" tooltipPosition="top" />
@@ -333,13 +391,15 @@ import * as XLSX from 'xlsx';
                         }
                     </div>
 
-                    <div>
-                        <label class="block font-semibold mb-2">Estado <span class="text-red-500">*</span></label>
-                        <input pInputText type="number" [(ngModel)]="observacion.estado_id" min="1" fluid />
-                        @if (submittedObservacion && !observacion.estado_id) {
-                            <small class="text-red-500">El estado es requerido.</small>
-                        }
-                    </div>
+                    @if (editingObservacionId !== null) {
+                        <div>
+                            <label class="block font-semibold mb-2">Estado <span class="text-red-500">*</span></label>
+                            <app-estado-select [(ngModel)]="observacion.estado_id" />
+                            @if (submittedObservacion && !observacion.estado_id) {
+                                <small class="text-red-500">El estado es requerido.</small>
+                            }
+                        </div>
+                    }
 
                     <div>
                         <label class="block font-semibold mb-2">Manzana</label>
@@ -403,18 +463,120 @@ import * as XLSX from 'xlsx';
             </ng-template>
         </p-dialog>
 
+        <p-dialog
+            [(visible)]="importJsonDialog"
+            [style]="{ width: '92vw', maxWidth: '1300px' }"
+            header="Importar Observaciones desde JSON"
+            [modal]="true"
+            [blockScroll]="false"
+            [maximizable]="true"
+        >
+            <ng-template #content>
+                <div class="mb-4">
+                    <label class="block font-semibold mb-2">Seleccionar archivo .json</label>
+                    <input type="file" accept=".json" (change)="onJsonFileSelected($event)" class="p-inputtext w-full" />
+                    @if (jsonFileName) {
+                        <small class="text-surface-500 block mt-1">Archivo: {{ jsonFileName }}</small>
+                    }
+                    @if (jsonParseError) {
+                        <small class="text-red-500 block mt-1"><i class="pi pi-exclamation-circle mr-1"></i>{{ jsonParseError }}</small>
+                    }
+                </div>
+
+                @if (jsonObservaciones().length > 0) {
+                    <div class="mb-3 flex flex-wrap items-center gap-2">
+                        <span class="font-semibold text-surface-700 dark:text-surface-200">
+                            {{ jsonObservaciones().length }} observaciones encontradas —
+                            {{ selectedJsonObservaciones?.length ?? 0 }} seleccionadas
+                        </span>
+                        <p-button label="Seleccionar todas" icon="pi pi-check-square" severity="secondary" size="small" (onClick)="selectedJsonObservaciones = jsonObservaciones().slice()" />
+                        <p-button label="Deseleccionar" icon="pi pi-stop" severity="secondary" size="small" outlined (onClick)="selectedJsonObservaciones = []" />
+                    </div>
+
+                    <p-table
+                        #dtJsonObs
+                        [value]="jsonObservaciones()"
+                        dataKey="id_local"
+                        [(selection)]="selectedJsonObservaciones"
+                        [rowHover]="true"
+                        [rows]="10"
+                        [paginator]="true"
+                        [showCurrentPageReport]="true"
+                        currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} observaciones"
+                        [rowsPerPageOptions]="[10, 20, 50]"
+                        [tableStyle]="{ 'min-width': '68rem' }"
+                    >
+                        <ng-template #header>
+                            <tr>
+                                <th style="width: 3rem"><p-tableHeaderCheckbox /></th>
+                                <th style="min-width: 11rem">ID Local</th>
+                                <th style="min-width: 7rem">Depto ID</th>
+                                <th style="min-width: 7rem">Mpio ID</th>
+                                <th style="min-width: 9rem">C. Poblado ID</th>
+                                <th style="min-width: 7rem">Manzana</th>
+                                <th style="min-width: 7rem">Predio</th>
+                                <th style="min-width: 24rem">Descripción</th>
+                                <th style="min-width: 6rem">Fotos</th>
+                            </tr>
+                        </ng-template>
+                        <ng-template #body let-item>
+                            <tr>
+                                <td style="width: 3rem"><p-tableCheckbox [value]="item" /></td>
+                                <td class="font-mono text-xs">{{ item['id_local'] }}</td>
+                                <td>{{ item['departamento_id'] }}</td>
+                                <td>{{ item['municipio_id'] }}</td>
+                                <td>{{ item['centro_poblado_id'] }}</td>
+                                <td class="uppercase">{{ item['manzana'] || '-' }}</td>
+                                <td class="uppercase">{{ item['predio'] || '-' }}</td>
+                                <td>{{ item['descripcion'] }}</td>
+                                <td>{{ item['fotos']?.length ?? 0 }}</td>
+                            </tr>
+                        </ng-template>
+                        <ng-template #emptymessage>
+                            <tr>
+                                <td colspan="9" class="text-center py-8 text-surface-400">
+                                    <i class="pi pi-inbox text-3xl mb-2 block"></i>
+                                    No hay observaciones en el JSON.
+                                </td>
+                            </tr>
+                        </ng-template>
+                    </p-table>
+                }
+            </ng-template>
+            <ng-template #footer>
+                <p-button label="Cancelar" icon="pi pi-times" text (click)="importJsonDialog = false" [disabled]="importandoJson()" />
+                <p-button
+                    label="Enviar seleccionadas"
+                    icon="pi pi-send"
+                    severity="primary"
+                    (click)="sendJsonObservaciones()"
+                    [loading]="importandoJson()"
+                    [disabled]="!selectedJsonObservaciones?.length"
+                />
+            </ng-template>
+        </p-dialog>
+
         <p-confirmdialog [style]="{ width: '460px' }" />
     `,
     providers: [MessageService, ConfirmationService]
 })
 export class Observaciones implements OnInit {
     observaciones = signal<Observacion[]>([]);
+    totalRecords = signal(0);
+    rows = signal(25);
+    first = signal(0);
+    currentPage = signal(1);
     fotografias = signal<FotografiaObservacion[]>([]);
 
     loadingObservaciones = signal(false);
     loadingFotografias = signal(false);
     savingObservacion = signal(false);
     savingFotografia = signal(false);
+    formularioContextoId = signal<number | null>(null);
+    formularioContextoNombre = signal<string | null>(null);
+    filtroDepartamentoId = signal<number | null>(null);
+    filtroMunicipioId = signal<number | null>(null);
+    filtroCentroPobladoId = signal<number | null>(null);
 
     selectedObservaciones: Observacion[] | null = null;
     selectedFotografias: FotografiaObservacion[] | null = null;
@@ -435,7 +597,18 @@ export class Observaciones implements OnInit {
     fotografiasTablaDialog = false;
     selectedObservacionFotos: Observacion | null = null;
 
-    totalObservaciones = computed(() => this.observaciones().length);
+    descargandoIds = signal<Set<number>>(new Set());
+
+    importJsonDialog = false;
+    jsonObservaciones = signal<object[]>([]);
+    selectedJsonObservaciones: object[] | null = null;
+    importandoJson = signal(false);
+    jsonFileName = '';
+    jsonParseError = '';
+    jsonRootEncuestadorId: number | null = null;
+    jsonRootIntentos = 0;
+
+    totalObservaciones = computed(() => this.totalRecords());
     totalFotografias = computed(() => this.fotografias().length);
     totalUbicadas = computed(() => this.observaciones().filter((o) => !!o.manzana?.trim() || !!o.predio?.trim()).length);
     totalEstadosUsados = computed(() => new Set(this.observaciones().map((o) => o.estado_id).filter((id) => !!id)).size);
@@ -452,6 +625,7 @@ export class Observaciones implements OnInit {
 
     @ViewChild('dtObservaciones') dtObservaciones!: Table;
     @ViewChild('dtFotografias') dtFotografias!: Table;
+    @ViewChild('dtJsonObs') dtJsonObs!: Table;
 
     constructor(
         private observacionService: ObservacionService,
@@ -461,15 +635,119 @@ export class Observaciones implements OnInit {
     ) {}
 
     ngOnInit() {
+        this.hydrateFormularioContexto();
         this.loadObservaciones();
         this.loadFotografias();
     }
 
     loadObservaciones() {
+        this.buscarObservacionesConFiltros(false);
+    }
+
+    private hydrateFormularioContexto(): void {
+        const value = Number(localStorage.getItem('contexto_formulario_id'));
+        const nombre = (localStorage.getItem('contexto_formulario_nombre') || '').trim();
+
+        if (isNaN(value) || value <= 0) {
+            this.formularioContextoId.set(null);
+            this.formularioContextoNombre.set(null);
+            return;
+        }
+
+        this.formularioContextoId.set(value);
+        this.formularioContextoNombre.set(nombre || `ID ${value}`);
+    }
+
+    onFiltroDepartamentoChange(departamentoId: number | null): void {
+        this.filtroDepartamentoId.set(departamentoId);
+        this.filtroMunicipioId.set(null);
+        this.filtroCentroPobladoId.set(null);
+    }
+
+    onFiltroMunicipioChange(municipioId: number | null): void {
+        this.filtroMunicipioId.set(municipioId);
+        this.filtroCentroPobladoId.set(null);
+    }
+
+    limpiarFiltrosConsulta(): void {
+        this.filtroDepartamentoId.set(null);
+        this.filtroMunicipioId.set(null);
+        this.filtroCentroPobladoId.set(null);
+        this.buscarObservacionesConFiltros(false);
+    }
+
+    buscarObservacionesConFiltros(showWarnings = true): void {
+        this.first.set(0);
+        this.currentPage.set(1);
+        this.selectedObservaciones = null;
+        this.cargarObservaciones(1, this.rows(), showWarnings);
+    }
+
+    onLazyLoadObservaciones(event: TableLazyLoadEvent): void {
+        const nextRows = event.rows ?? this.rows();
+        const nextFirst = event.first ?? 0;
+        const nextPage = Math.floor(nextFirst / nextRows) + 1;
+
+        this.first.set(nextFirst);
+        this.rows.set(nextRows);
+        this.currentPage.set(nextPage);
+        this.selectedObservaciones = null;
+
+        this.cargarObservaciones(nextPage, nextRows, false);
+    }
+
+    private cargarObservaciones(page: number, perPage: number, showWarnings = true): void {
+        const formularioId = this.formularioContextoId();
+        if (!formularioId) {
+            this.observaciones.set([]);
+            this.totalRecords.set(0);
+            this.first.set(0);
+            this.currentPage.set(1);
+            if (showWarnings) {
+                this.messageService.add({
+                    severity: 'warn',
+                    summary: 'Formulario requerido',
+                    detail: 'Debes seleccionar y guardar un formulario en el topbar antes de buscar.',
+                    life: 4500
+                });
+            }
+            return;
+        }
+
+        const payload: FiltroObservacionesPayload = {
+            formulario_id: formularioId,
+            page,
+            per_page: perPage
+        };
+
+        if (this.filtroDepartamentoId()) {
+            payload.departamento_id = this.filtroDepartamentoId() as number;
+        }
+        if (this.filtroMunicipioId()) {
+            payload.municipio_id = this.filtroMunicipioId() as number;
+        }
+        if (this.filtroCentroPobladoId()) {
+            payload.centro_poblado_id = this.filtroCentroPobladoId() as number;
+        }
+
         this.loadingObservaciones.set(true);
-        this.observacionService.getAll().subscribe({
-            next: (data) => {
-                this.observaciones.set(data);
+        this.observacionService.filtrar(payload).subscribe({
+            next: (response) => {
+                const items = Array.isArray(response) ? response : (response?.data ?? []);
+                const total = Array.isArray(response) ? items.length : (response?.total ?? items.length);
+                const resolvedPerPage = Array.isArray(response) ? perPage : (response?.per_page || perPage);
+                const resolvedPage = Array.isArray(response) ? page : (response?.current_page || page);
+                const resolvedFirst = Array.isArray(response)
+                    ? (resolvedPage - 1) * resolvedPerPage
+                    : response?.from
+                      ? response.from - 1
+                      : (resolvedPage - 1) * resolvedPerPage;
+
+                this.observaciones.set(items);
+                this.totalRecords.set(total);
+                this.rows.set(resolvedPerPage);
+                this.currentPage.set(resolvedPage);
+                this.first.set(Math.max(0, resolvedFirst));
                 this.loadingObservaciones.set(false);
             },
             error: () => {
@@ -480,8 +758,15 @@ export class Observaciones implements OnInit {
     }
 
     loadFotografias() {
+        const formularioId = this.formularioContextoId();
+        if (!formularioId) {
+            this.fotografias.set([]);
+            this.loadingFotografias.set(false);
+            return;
+        }
+
         this.loadingFotografias.set(true);
-        this.fotografiaService.getAll().subscribe({
+        this.fotografiaService.getByFormulario(formularioId).subscribe({
             next: (data) => {
                 this.fotografias.set(data);
                 this.loadingFotografias.set(false);
@@ -522,7 +807,7 @@ export class Observaciones implements OnInit {
     }
 
     openNewObservacion() {
-        this.observacion = {};
+        this.observacion = { estado_id: 1 };
         this.editingObservacionId = null;
         this.submittedObservacion = false;
         this.observacionDialogTitle = 'Nueva observación';
@@ -546,15 +831,28 @@ export class Observaciones implements OnInit {
     saveObservacion() {
         this.submittedObservacion = true;
 
+        const formularioId = this.formularioContextoId();
+        if (!formularioId) {
+            this.messageService.add({
+                severity: 'warn',
+                summary: 'Formulario requerido',
+                detail: 'Debes seleccionar y guardar un formulario en el topbar antes de guardar la observación.',
+                life: 4500
+            });
+            return;
+        }
+
         const departamentoId = this.toNullableNumber(this.observacion.departamento_id);
         const municipioId = this.toNullableNumber(this.observacion.municipio_id);
         const centroPobladoId = this.toNullableNumber(this.observacion.centro_poblado_id);
+        const estadoId = this.editingObservacionId !== null ? this.toNullableNumber(this.observacion.estado_id) : 1;
 
-        if (!this.observacion.encuestador_id || !departamentoId || !municipioId || !centroPobladoId || !this.observacion.estado_id || !this.observacion.descripcion?.trim()) {
+        if (!this.observacion.encuestador_id || !departamentoId || !municipioId || !centroPobladoId || !estadoId || !this.observacion.descripcion?.trim()) {
             return;
         }
 
         const payload: Partial<Observacion> = {
+            formulario_id: formularioId,
             encuestador_id: Number(this.observacion.encuestador_id),
             departamento_id: departamentoId,
             municipio_id: municipioId,
@@ -562,7 +860,7 @@ export class Observaciones implements OnInit {
             manzana: this.toUpper(this.observacion.manzana),
             predio: this.toUpper(this.observacion.predio),
             descripcion: this.toUpper(this.observacion.descripcion),
-            estado_id: Number(this.observacion.estado_id)
+            estado_id: estadoId
         };
 
         this.savingObservacion.set(true);
@@ -574,7 +872,7 @@ export class Observaciones implements OnInit {
                     this.observacionDialog = false;
                     this.editingObservacionId = null;
                     this.savingObservacion.set(false);
-                    this.loadObservaciones();
+                    this.cargarObservaciones(this.currentPage(), this.rows(), false);
                 },
                 error: (err) => {
                     const msg = err?.error?.message || 'No se pudo actualizar la observación.';
@@ -590,7 +888,7 @@ export class Observaciones implements OnInit {
                 this.messageService.add({ severity: 'success', summary: 'Éxito', detail: 'Observación creada.', life: 3000 });
                 this.observacionDialog = false;
                 this.savingObservacion.set(false);
-                this.loadObservaciones();
+                this.cargarObservaciones(this.currentPage(), this.rows(), false);
             },
             error: (err) => {
                 const msg = err?.error?.message || 'No se pudo crear la observación.';
@@ -611,8 +909,9 @@ export class Observaciones implements OnInit {
             accept: () => {
                 this.observacionService.delete(item.id!).subscribe({
                     next: () => {
-                        this.observaciones.update((list) => list.filter((obs) => obs.id !== item.id));
                         this.messageService.add({ severity: 'success', summary: 'Eliminado', detail: 'Observación eliminada.', life: 3000 });
+                        const nextPage = this.observaciones().length <= 1 && this.currentPage() > 1 ? this.currentPage() - 1 : this.currentPage();
+                        this.cargarObservaciones(nextPage, this.rows(), false);
                     },
                     error: () => {
                         this.messageService.add({ severity: 'error', summary: 'Error', detail: 'No se pudo eliminar la observación.', life: 4000 });
@@ -634,16 +933,18 @@ export class Observaciones implements OnInit {
             acceptButtonStyleClass: 'p-button-danger',
             accept: () => {
                 const ids = this.selectedObservaciones!.map((item) => item.id!).filter(Boolean);
+                const remainingOnPage = this.observaciones().length - ids.length;
                 let done = 0;
 
                 ids.forEach((id) => {
                     this.observacionService.delete(id).subscribe({
                         next: () => {
                             done++;
-                            this.observaciones.update((list) => list.filter((item) => item.id !== id));
                             if (done == ids.length) {
                                 this.selectedObservaciones = null;
                                 this.messageService.add({ severity: 'success', summary: 'Eliminadas', detail: 'Observaciones eliminadas.', life: 3000 });
+                                const nextPage = remainingOnPage <= 0 && this.currentPage() > 1 ? this.currentPage() - 1 : this.currentPage();
+                                this.cargarObservaciones(nextPage, this.rows(), false);
                             }
                         },
                         error: () => {
@@ -820,7 +1121,7 @@ export class Observaciones implements OnInit {
 
         const observacionesData = this.observaciones().map((o) => ({
             Codigo: o.id,
-            Encuestador: `${o.encuestador?.nombres || ''} ${o.encuestador?.apellidos || ''}`.trim() || '-',
+            Encuestador: this.getEncuestadorNombre(o),
             Departamento: o.departamento?.nombre || '-',
             Municipio: o.municipio?.nombre || '-',
             CentroPoblado: o.centro_poblado?.nombre || '-',
@@ -850,6 +1151,19 @@ export class Observaciones implements OnInit {
         XLSX.writeFile(workbook, `Observaciones_${new Date().toISOString().slice(0, 10)}.xlsx`);
     }
 
+    getEncuestadorNombre(o?: Observacion | null): string {
+        if (!o) return '-';
+        if (o.encuestador_nombre?.trim()) {
+            return o.encuestador_nombre.trim();
+        }
+        const rel = o.encuestador;
+        if (rel) {
+            const nombre = `${rel.nombres || rel.nombre || ''} ${rel.apellidos || rel.apellido || ''}`.trim();
+            if (nombre) return nombre;
+        }
+        return o.encuestador_id ? `ID ${o.encuestador_id}` : '-';
+    }
+
     getEstadoNombre(estadoId?: number | null): string {
         if (estadoId == 1) return 'ACTIVO';
         if (estadoId == 2) return 'INACTIVO';
@@ -873,6 +1187,35 @@ export class Observaciones implements OnInit {
         return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
     }
 
+    descargarReporte(o: Observacion) {
+        if (!o.id) return;
+
+        this.descargandoIds.update((s) => new Set(s).add(o.id!));
+
+        this.observacionService.getReporte(o.id).subscribe({
+            next: (res) => {
+                const byteChars = atob(res.pdf_base64);
+                const bytes = new Uint8Array(byteChars.length);
+                for (let i = 0; i < byteChars.length; i++) {
+                    bytes[i] = byteChars.charCodeAt(i);
+                }
+                const blob = new Blob([bytes], { type: res.content_type || 'application/pdf' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `reporte-observacion-${o.id}.pdf`;
+                a.click();
+                URL.revokeObjectURL(url);
+                this.descargandoIds.update((s) => { const n = new Set(s); n.delete(o.id!); return n; });
+            },
+            error: (err) => {
+                const msg = err?.error?.message || 'No se pudo descargar el reporte.';
+                this.messageService.add({ severity: 'error', summary: 'Error', detail: msg, life: 4000 });
+                this.descargandoIds.update((s) => { const n = new Set(s); n.delete(o.id!); return n; });
+            }
+        });
+    }
+
     toUpper(value?: string | null): string {
         return (value || '').toUpperCase().trim();
     }
@@ -888,5 +1231,131 @@ export class Observaciones implements OnInit {
 
         const parsed = Number(value);
         return Number.isFinite(parsed) ? parsed : null;
+    }
+
+    openImportJsonDialog() {
+        this.jsonObservaciones.set([]);
+        this.selectedJsonObservaciones = null;
+        this.jsonFileName = '';
+        this.jsonParseError = '';
+        this.jsonRootEncuestadorId = null;
+        this.jsonRootIntentos = 0;
+        this.importJsonDialog = true;
+    }
+
+    onJsonFileSelected(event: Event) {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        if (!file) return;
+
+        this.jsonFileName = file.name;
+        this.jsonParseError = '';
+        this.jsonObservaciones.set([]);
+        this.selectedJsonObservaciones = null;
+
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const raw = JSON.parse(e.target?.result as string);
+                this.jsonRootEncuestadorId = this.toNullableNumber(raw?.['encuestador_id']);
+                this.jsonRootIntentos = this.toNullableNumber(raw?.['intentos']) ?? 0;
+                const list: object[] = Array.isArray(raw?.['OBSERVACIONES'])
+                    ? (raw['OBSERVACIONES'] as object[])
+                    : Array.isArray(raw?.['observaciones'])
+                      ? (raw['observaciones'] as object[])
+                      : [];
+                if (!list.length) {
+                    this.jsonParseError = 'No se encontró la colección "OBSERVACIONES"/"observaciones" o está vacía en el JSON.';
+                    return;
+                }
+                this.jsonObservaciones.set(list);
+                this.selectedJsonObservaciones = list.slice();
+            } catch {
+                this.jsonParseError = 'El archivo no es un JSON válido.';
+            }
+        };
+        reader.readAsText(file);
+    }
+
+    sendJsonObservaciones() {
+        const items = this.selectedJsonObservaciones as Record<string, unknown>[];
+        if (!items?.length) return;
+
+        const formularioId = this.formularioContextoId();
+
+        if (!formularioId) {
+            this.messageService.add({
+                severity: 'warn',
+                summary: 'Formulario requerido',
+                detail: 'Debes seleccionar y guardar un formulario en el topbar antes de importar observaciones.',
+                life: 4500
+            });
+            return;
+        }
+
+        this.importandoJson.set(true);
+
+        const requests = items.map((item) => {
+            const encuestadorId = this.jsonRootEncuestadorId ?? this.toNullableNumber(item['encuestador_id']);
+
+            if (!encuestadorId) {
+                throw new Error('No se pudo determinar el encuestador_id para esta observación.');
+            }
+
+            const fotosRaw = Array.isArray(item['fotos']) ? item['fotos'] : [];
+            const fotos = fotosRaw.map((f: string | Record<string, unknown>) => {
+                if (typeof f === 'string') {
+                    return { foto_base64: f };
+                }
+                if (typeof f === 'object' && f !== null) {
+                    return { foto_base64: (f as Record<string, unknown>)['foto_base64'] ?? (f as Record<string, unknown>)['ruta'] ?? '' };
+                }
+                return { foto_base64: '' };
+            });
+
+            const payload: Record<string, unknown> = {
+                id_local: item['id_local'] as string,
+                encuestador_id: encuestadorId,
+                intentos: this.toNullableNumber(item['intentos']) ?? this.jsonRootIntentos,
+                observaciones: [
+                    {
+                        manzana: item['manzana'] ?? null,
+                        predio: item['predio'] ?? null,
+                        departamento_id: this.toNullableNumber(item['departamento_id']),
+                        municipio_id: this.toNullableNumber(item['municipio_id']),
+                        centro_poblado_id: this.toNullableNumber(item['centro_poblado_id']),
+                        descripcion: item['descripcion'] ?? null,
+                        formulario_id: formularioId,
+                        encuesta_id: item['encuesta_id'] ?? null,
+                        fotos: fotos
+                    }
+                ]
+            };
+
+            console.log('Payload a enviar:', JSON.stringify(payload, null, 2));
+
+            return this.observacionService.sincronizar(payload);
+        });
+
+        forkJoin(requests).subscribe({
+            next: () => {
+                this.importandoJson.set(false);
+                this.importJsonDialog = false;
+                this.messageService.add({
+                    severity: 'success',
+                    summary: 'Sincronización exitosa',
+                    detail: `Se enviaron ${items.length} observación(es) correctamente.`,
+                    life: 5000
+                });
+                this.loadObservaciones();
+            },
+            error: (err: any) => {
+                this.importandoJson.set(false);
+                console.error('Error completo del servidor:', err);
+                console.error('Response body:', err?.error);
+                const msg = err?.error?.message || `Error del servidor (status: ${err?.status || 'desconocido'})`;
+                this.messageService.add({ severity: 'error', summary: 'Error de sincronización', detail: msg, life: 8000 });
+            }
+        });
     }
 }

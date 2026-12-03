@@ -2,23 +2,27 @@ import { Component, computed, OnInit, signal, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Table, TableModule } from 'primeng/table';
+import { TableLazyLoadEvent } from 'primeng/types/table';
 import { ButtonModule } from 'primeng/button';
 import { RippleModule } from 'primeng/ripple';
 import { ToastModule } from 'primeng/toast';
 import { ToolbarModule } from 'primeng/toolbar';
 import { InputTextModule } from 'primeng/inputtext';
 import { DialogModule } from 'primeng/dialog';
-import { InputIconModule } from 'primeng/inputicon';
-import { IconFieldModule } from 'primeng/iconfield';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { ConfirmationService, MessageService } from 'primeng/api';
-import { Hogar, HogarService } from '@/app/pages/service/hogar.service';
+import { FiltroHogaresPayload, Hogar, HogarService } from '@/app/pages/service/hogar.service';
 import { DepartamentoSelectComponent } from '@/app/shared/components/departamento-select/departamento-select.component';
 import { MunicipioSelectComponent } from '@/app/shared/components/municipio-select/municipio-select.component';
 import { CentroPobladoSelectComponent } from '@/app/shared/components/centro-poblado-select/centro-poblado-select.component';
 import { SexoSelectComponent } from '../../shared/components/sexo-select/sexo-select.component';
 import { TipoViviendaSelectComponent } from '../../shared/components/tipo-vivienda-select/tipo-vivienda-select.component';
+import { SalarioSelectComponent } from '../../shared/components/salario-select/salario-select.component';
 import * as XLSX from 'xlsx';
+
+type HogarWithEncuestador = Hogar & {
+    encuestador_nombre?: string;
+};
 
 @Component({
     standalone: true,
@@ -32,14 +36,13 @@ import * as XLSX from 'xlsx';
         ToolbarModule,
         InputTextModule,
         DialogModule,
-        InputIconModule,
-        IconFieldModule,
         ConfirmDialogModule,
         DepartamentoSelectComponent,
         MunicipioSelectComponent,
         CentroPobladoSelectComponent,
         SexoSelectComponent,
-        TipoViviendaSelectComponent
+        TipoViviendaSelectComponent,
+        SalarioSelectComponent
     ],
     template: `
         <p-toast />
@@ -83,6 +86,74 @@ import * as XLSX from 'xlsx';
             </div>
         </div>
 
+        <div class="bg-surface-0 dark:bg-surface-800 rounded-xl border border-surface-200 dark:border-surface-700 p-5 mb-6 shadow-sm">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
+                <div>
+                    <h5 class="m-0 font-semibold text-lg">Filtros de consulta</h5>
+                    <small class="text-surface-500 dark:text-surface-400">Consulta por formulario y ubicación usando el endpoint filtrado.</small>
+                </div>
+                <div class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold"
+                    [class]="formularioContextoId() ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-200' : 'bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-200'">
+                    <i class="pi" [class.pi-check-circle]="formularioContextoId()" [class.pi-exclamation-triangle]="!formularioContextoId()"></i>
+                    <span>Formulario: {{ formularioContextoNombre() || 'No seleccionado' }}</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block font-semibold mb-2">Departamento</label>
+                    <app-departamento-select
+                        [(ngModel)]="filtroDepartamentoIdValue"
+                        (ngModelChange)="onFiltroDepartamentoChange($event)"
+                    />
+                </div>
+
+                <div>
+                    <label class="block font-semibold mb-2">Municipio</label>
+                    <app-municipio-select
+                        [(ngModel)]="filtroMunicipioIdValue"
+                        [departamentoId]="filtroDepartamentoId()"
+                        (ngModelChange)="onFiltroMunicipioChange($event)"
+                    />
+                </div>
+
+                <div>
+                    <label class="block font-semibold mb-2">Centro Poblado</label>
+                    <app-centro-poblado-select
+                        [(ngModel)]="filtroCentroPobladoIdValue"
+                        [municipioId]="filtroMunicipioId()"
+                    />
+                </div>
+
+                <div>
+                    <label class="block font-semibold mb-2">Nombre Persona</label>
+                    <input
+                        pInputText
+                        [(ngModel)]="filtroNombrePersonaValue"
+                        (keyup.enter)="buscarHogaresConFiltros()"
+                        placeholder="Buscar por nombre..."
+                        fluid
+                    />
+                </div>
+
+                <div>
+                    <label class="block font-semibold mb-2">Cédula</label>
+                    <input
+                        pInputText
+                        [(ngModel)]="filtroCedulaValue"
+                        (keyup.enter)="buscarHogaresConFiltros()"
+                        placeholder="Buscar por cédula..."
+                        fluid
+                    />
+                </div>
+            </div>
+
+            <div class="flex flex-wrap gap-2 mt-4">
+                <p-button label="Buscar" icon="pi pi-search" severity="primary" [disabled]="!formularioContextoId()" (onClick)="buscarHogaresConFiltros()" />
+                <p-button label="Limpiar" icon="pi pi-filter-slash" severity="secondary" [outlined]="true" (onClick)="limpiarFiltrosConsulta()" />
+            </div>
+        </div>
+
         <p-toolbar styleClass="mb-6">
             <ng-template #start>
                 <p-button label="Nuevo" icon="pi pi-plus" severity="secondary" class="mr-2" (onClick)="openNew()" />
@@ -103,9 +174,13 @@ import * as XLSX from 'xlsx';
         <p-table
             #dt
             [value]="hogares()"
-            [rows]="10"
+            [lazy]="true"
+            [lazyLoadOnInit]="false"
+            (onLazyLoad)="onLazyLoad($event)"
+            [totalRecords]="totalRecords()"
+            [first]="first()"
+            [rows]="rows()"
             [paginator]="true"
-            [globalFilterFields]="['cedula', 'nombre_persona', 'direccion', 'departamento.nombre', 'municipio.nombre', 'centro_poblado.nombre']"
             dataKey="id"
             [(selection)]="selectedHogares"
             [rowHover]="true"
@@ -113,16 +188,11 @@ import * as XLSX from 'xlsx';
             currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} hogares"
             [rowsPerPageOptions]="[10, 25, 50]"
             [loading]="loading()"
-            filterDisplay="row"
             [tableStyle]="{ 'min-width': '76rem' }"
         >
             <ng-template #caption>
                 <div class="flex items-center justify-between">
                     <h5 class="m-0 font-semibold text-lg">Gestión de Hogares</h5>
-                    <p-iconfield>
-                        <p-inputicon styleClass="pi pi-search" />
-                        <input pInputText type="text" (input)="onGlobalFilter(dt, $event)" placeholder="Buscar..." />
-                    </p-iconfield>
                 </div>
             </ng-template>
 
@@ -133,6 +203,7 @@ import * as XLSX from 'xlsx';
                     <th pSortableColumn="nombre_persona" style="min-width: 14rem">Nombre Persona <p-sortIcon field="nombre_persona" /></th>
                     <th pSortableColumn="cedula" style="min-width: 10rem">Cédula <p-sortIcon field="cedula" /></th>
                      <th pSortableColumn="telefono" style="min-width: 10rem">Teléfono <p-sortIcon field="telefono" /></th>
+                    <th pSortableColumn="encuestador_nombre" style="min-width: 16rem">Encuestador <p-sortIcon field="encuestador_nombre" /></th>
                     <th pSortableColumn="manzana" style="min-width: 14rem">Manzana <p-sortIcon field="manzana" /></th>
                     <th pSortableColumn="predio" style="min-width: 14rem">Predio <p-sortIcon field="predio" /></th>
                     <th pSortableColumn="departamento.nombre" style="min-width: 12rem">Departamento <p-sortIcon field="departamento.nombre" /></th>
@@ -141,25 +212,18 @@ import * as XLSX from 'xlsx';
 
                     <th style="min-width: 9rem"></th>
                 </tr>
-                <tr>
-                    <th></th>
-                    <th></th>
-                    <th><p-columnFilter type="text" field="nombre_persona" placeholder="Buscar nombre" /></th>
-                    <th><p-columnFilter type="text" field="cedula" placeholder="Buscar cédula" /></th>
-
-                    <th></th>
-                </tr>
             </ng-template>
 
             <ng-template #body let-h>
                 <tr>
                     <td style="width: 3rem"><p-tableCheckbox [value]="h" /></td>
                     <td>{{ h.id }}</td>
-                                        <td class="uppercase">{{ h.nombre_persona || '-' }}</td>
-                                        <td class="uppercase">{{ h.cedula }}</td>
-                                                                                <td class="uppercase">{{ h.telefono || '-' }}</td>
-                                        <td class="uppercase">{{ h.manzana }}</td>
-                                         <td class="uppercase">{{ h.predio }}</td>
+                    <td class="uppercase">{{ h.nombre_persona || '-' }}</td>
+                    <td class="uppercase">{{ h.cedula || '-' }}</td>
+                    <td class="uppercase">{{ h.telefono || '-' }}</td>
+                    <td class="uppercase">{{ h.encuestador_nombre || '-' }}</td>
+                    <td class="uppercase">{{ h.manzana || '-' }}</td>
+                    <td class="uppercase">{{ h.predio || '-' }}</td>
                     <td class="uppercase">{{ h.departamento?.nombre || ('ID ' + h.departamento_id) }}</td>
                     <td class="uppercase">{{ h.municipio?.nombre || ('ID ' + h.municipio_id) }}</td>
                     <td class="uppercase">{{ h.centro_poblado?.nombre || (h.centro_poblado_id ? ('ID ' + h.centro_poblado_id) : '-') }}</td>
@@ -174,7 +238,7 @@ import * as XLSX from 'xlsx';
 
             <ng-template #emptymessage>
                 <tr>
-                    <td colspan="10" class="text-center py-10 text-surface-400">
+                    <td colspan="12" class="text-center py-10 text-surface-400">
                         <i class="pi pi-inbox text-4xl mb-3 block"></i>
                         No se encontraron hogares.
                     </td>
@@ -264,7 +328,7 @@ import * as XLSX from 'xlsx';
 
                     <div>
                         <label class="block font-semibold mb-2">Salario</label>
-                        <input pInputText [(ngModel)]="hogar.salario" (ngModelChange)="hogar.salario = toUpperText($event)" maxlength="100" fluid />
+                        <app-salario-select [(ngModel)]="hogar.salario" />
                     </div>
                 </div>
             </ng-template>
@@ -283,16 +347,68 @@ export class Hogares implements OnInit {
     hogarDialog = false;
     dialogTitle = 'Nuevo Hogar';
 
-    hogares = signal<Hogar[]>([]);
+    hogares = signal<HogarWithEncuestador[]>([]);
+    totalRecords = signal(0);
+    rows = signal(25);
+    first = signal(0);
+    currentPage = signal(1);
     loading = signal(false);
     saving = signal(false);
 
     hogar: Partial<Hogar> = {};
     selectedDepartamentoId: number | null = null;
-    selectedHogares: Hogar[] | null = null;
+    selectedHogares: HogarWithEncuestador[] | null = null;
     submitted = false;
 
-    totalHogares = computed(() => this.hogares().length);
+    formularioContextoId = signal<number | null>(null);
+    formularioContextoNombre = signal<string | null>(null);
+    filtroDepartamentoId = signal<number | null>(null);
+    filtroMunicipioId = signal<number | null>(null);
+    filtroCentroPobladoId = signal<number | null>(null);
+    filtroNombrePersona = signal('');
+    filtroCedula = signal('');
+
+    get filtroDepartamentoIdValue(): number | null {
+        return this.filtroDepartamentoId();
+    }
+
+    set filtroDepartamentoIdValue(value: number | null) {
+        this.filtroDepartamentoId.set(value ?? null);
+    }
+
+    get filtroMunicipioIdValue(): number | null {
+        return this.filtroMunicipioId();
+    }
+
+    set filtroMunicipioIdValue(value: number | null) {
+        this.filtroMunicipioId.set(value ?? null);
+    }
+
+    get filtroCentroPobladoIdValue(): number | null {
+        return this.filtroCentroPobladoId();
+    }
+
+    set filtroCentroPobladoIdValue(value: number | null) {
+        this.filtroCentroPobladoId.set(value ?? null);
+    }
+
+    get filtroNombrePersonaValue(): string {
+        return this.filtroNombrePersona();
+    }
+
+    set filtroNombrePersonaValue(value: string) {
+        this.filtroNombrePersona.set(value ?? '');
+    }
+
+    get filtroCedulaValue(): string {
+        return this.filtroCedula();
+    }
+
+    set filtroCedulaValue(value: string) {
+        this.filtroCedula.set(value ?? '');
+    }
+
+    totalHogares = computed(() => this.totalRecords());
     totalConCentro = computed(() => this.hogares().filter((h) => !!h.centro_poblado_id).length);
     promedioEdad = computed(() => {
         const edades = this.hogares().map((h) => Number(h.edad)).filter((n) => Number.isFinite(n) && n > 0);
@@ -309,6 +425,7 @@ export class Hogares implements OnInit {
     @ViewChild(MunicipioSelectComponent) municipioSelectComponent?: MunicipioSelectComponent;
     @ViewChild(SexoSelectComponent) sexoSelectComponent?: SexoSelectComponent;
     @ViewChild(TipoViviendaSelectComponent) tipoViviendaSelectComponent?: TipoViviendaSelectComponent;
+    @ViewChild(SalarioSelectComponent) salarioSelectComponent?: SalarioSelectComponent;
 
     private refreshCatalogSelectsOnShow = false;
     private syncLocationSelectsOnShow = false;
@@ -320,15 +437,91 @@ export class Hogares implements OnInit {
     ) {}
 
     ngOnInit() {
-        this.loadHogares();
+        this.hydrateFormularioContexto();
+        this.buscarHogaresConFiltros(false);
         this.refreshCatalogSelectsOnShow = false;
     }
 
-    loadHogares() {
+    buscarHogaresConFiltros(showWarnings = true) {
+        this.first.set(0);
+        this.currentPage.set(1);
+        this.selectedHogares = null;
+        this.cargarHogares(1, this.rows(), showWarnings);
+    }
+
+    onLazyLoad(event: TableLazyLoadEvent) {
+        const nextRows = event.rows ?? this.rows();
+        const nextFirst = event.first ?? 0;
+        const nextPage = Math.floor(nextFirst / nextRows) + 1;
+
+        this.first.set(nextFirst);
+        this.rows.set(nextRows);
+        this.currentPage.set(nextPage);
+        this.selectedHogares = null;
+
+        this.cargarHogares(nextPage, nextRows, false);
+    }
+
+    private cargarHogares(page: number, perPage: number, showWarnings = true) {
+        const formularioId = this.formularioContextoId();
+        if (!formularioId) {
+            this.hogares.set([]);
+            this.totalRecords.set(0);
+            this.first.set(0);
+            this.currentPage.set(1);
+            if (showWarnings) {
+                this.messageService.add({
+                    severity: 'warn',
+                    summary: 'Formulario requerido',
+                    detail: 'Debes seleccionar y guardar un formulario en el topbar antes de buscar hogares.',
+                    life: 4500
+                });
+            }
+            return;
+        }
+
+        const payload: FiltroHogaresPayload = {
+            formulario_id: formularioId,
+            page,
+            per_page: perPage
+        };
+
+        if (this.filtroDepartamentoId()) {
+            payload.departamento_id = this.filtroDepartamentoId() as number;
+        }
+        if (this.filtroMunicipioId()) {
+            payload.municipio_id = this.filtroMunicipioId() as number;
+        }
+        if (this.filtroCentroPobladoId()) {
+            payload.centro_poblado_id = this.filtroCentroPobladoId() as number;
+        }
+        const nombrePersona = this.filtroNombrePersona().trim();
+        if (nombrePersona) {
+            payload.nombre = nombrePersona;
+        }
+        const cedula = this.filtroCedula().trim();
+        if (cedula) {
+            payload.numerodocumento = cedula;
+        }
+
         this.loading.set(true);
-        this.hogarService.getAll().subscribe({
-            next: (data) => {
-                this.hogares.set(data.map((h) => this.normalizeHogarTextFields(h) as Hogar));
+        this.hogarService.filtrar(payload).subscribe({
+            next: (response) => {
+                const items = Array.isArray(response) ? response : (response?.data ?? []);
+                const total = Array.isArray(response) ? items.length : (response?.total ?? items.length);
+                const resolvedPerPage = Array.isArray(response) ? perPage : (response?.per_page || perPage);
+                const resolvedPage = Array.isArray(response) ? page : (response?.current_page || page);
+                const resolvedFirst = Array.isArray(response)
+                    ? (resolvedPage - 1) * resolvedPerPage
+                    : response?.from
+                      ? response.from - 1
+                      : (resolvedPage - 1) * resolvedPerPage;
+
+                this.hogares.set(items.map((h) => this.mapHogarWithEncuestador(h)));
+                this.totalRecords.set(total);
+                this.rows.set(resolvedPerPage);
+                this.currentPage.set(resolvedPage);
+                this.first.set(Math.max(0, resolvedFirst));
                 this.loading.set(false);
             },
             error: () => {
@@ -338,8 +531,38 @@ export class Hogares implements OnInit {
         });
     }
 
-    onGlobalFilter(table: Table, event: Event) {
-        table.filterGlobal((event.target as HTMLInputElement).value, 'contains');
+    limpiarFiltrosConsulta(): void {
+        this.filtroDepartamentoId.set(null);
+        this.filtroMunicipioId.set(null);
+        this.filtroCentroPobladoId.set(null);
+        this.filtroNombrePersona.set('');
+        this.filtroCedula.set('');
+        this.buscarHogaresConFiltros(false);
+    }
+
+    onFiltroDepartamentoChange(departamentoId: number | null): void {
+        this.filtroDepartamentoId.set(departamentoId);
+        this.filtroMunicipioId.set(null);
+        this.filtroCentroPobladoId.set(null);
+    }
+
+    onFiltroMunicipioChange(municipioId: number | null): void {
+        this.filtroMunicipioId.set(municipioId);
+        this.filtroCentroPobladoId.set(null);
+    }
+
+    private hydrateFormularioContexto(): void {
+        const value = Number(localStorage.getItem('contexto_formulario_id'));
+        const nombre = (localStorage.getItem('contexto_formulario_nombre') || '').trim();
+
+        if (isNaN(value) || value <= 0) {
+            this.formularioContextoId.set(null);
+            this.formularioContextoNombre.set(null);
+            return;
+        }
+
+        this.formularioContextoId.set(value);
+        this.formularioContextoNombre.set(nombre || `ID ${value}`);
     }
 
     openNew() {
@@ -372,6 +595,8 @@ export class Hogares implements OnInit {
             this.sexoSelectComponent?.reloadOptions();
             this.tipoViviendaSelectComponent?.setSelectedValue(this.hogar.tipo_vivienda ?? null);
             this.tipoViviendaSelectComponent?.reloadOptions();
+            this.salarioSelectComponent?.setSelectedValue(this.hogar.salario ?? null);
+            this.salarioSelectComponent?.reloadOptions();
             this.refreshCatalogSelectsOnShow = false;
         }
     }
@@ -433,7 +658,7 @@ export class Hogares implements OnInit {
         if (this.hogar.id) {
             this.hogarService.update(this.hogar.id, payload).subscribe({
                 next: (updated) => {
-                    const normalizedUpdated = this.normalizeHogarTextFields(updated) as Hogar;
+                    const normalizedUpdated = this.mapHogarWithEncuestador(updated);
                     this.hogares.update((list) => list.map((h) => (h.id == normalizedUpdated.id ? normalizedUpdated : h)));
                     this.messageService.add({ severity: 'success', summary: 'Éxito', detail: 'Hogar actualizado.', life: 3000 });
                     this.hogarDialog = false;
@@ -447,11 +672,11 @@ export class Hogares implements OnInit {
             });
         } else {
             this.hogarService.create(payload).subscribe({
-                next: (created) => {
-                    this.hogares.update((list) => [...list, this.normalizeHogarTextFields(created) as Hogar]);
+                next: () => {
                     this.messageService.add({ severity: 'success', summary: 'Éxito', detail: 'Hogar creado.', life: 3000 });
                     this.hogarDialog = false;
                     this.saving.set(false);
+                    this.cargarHogares(this.currentPage(), this.rows(), false);
                 },
                 error: (err) => {
                     const msg = this.getErrorMessage(err, 'No se pudo crear el hogar.');
@@ -462,7 +687,7 @@ export class Hogares implements OnInit {
         }
     }
 
-    deleteHogar(h: Hogar) {
+    deleteHogar(h: HogarWithEncuestador) {
         this.confirmationService.confirm({
             message: `¿Estás seguro de eliminar el hogar con cédula <strong>${h.cedula}</strong>?`,
             header: 'Confirmar eliminación',
@@ -473,8 +698,9 @@ export class Hogares implements OnInit {
             accept: () => {
                 this.hogarService.delete(h.id!).subscribe({
                     next: () => {
-                        this.hogares.update((list) => list.filter((item) => item.id !== h.id));
                         this.messageService.add({ severity: 'success', summary: 'Eliminado', detail: 'Hogar eliminado.', life: 3000 });
+                        const nextPage = this.hogares().length <= 1 && this.currentPage() > 1 ? this.currentPage() - 1 : this.currentPage();
+                        this.cargarHogares(nextPage, this.rows(), false);
                     },
                     error: () => {
                         this.messageService.add({ severity: 'error', summary: 'Error', detail: 'No se pudo eliminar el hogar.', life: 4000 });
@@ -495,15 +721,17 @@ export class Hogares implements OnInit {
             acceptButtonStyleClass: 'p-button-danger',
             accept: () => {
                 const ids = this.selectedHogares!.map((h) => h.id!);
+                const remainingOnPage = this.hogares().length - ids.length;
                 let completed = 0;
                 ids.forEach((id) => {
                     this.hogarService.delete(id).subscribe({
                         next: () => {
                             completed++;
-                            this.hogares.update((list) => list.filter((item) => item.id !== id));
                             if (completed == ids.length) {
                                 this.selectedHogares = null;
                                 this.messageService.add({ severity: 'success', summary: 'Eliminados', detail: 'Hogares eliminados.', life: 3000 });
+                                const nextPage = remainingOnPage <= 0 && this.currentPage() > 1 ? this.currentPage() - 1 : this.currentPage();
+                                this.cargarHogares(nextPage, this.rows(), false);
                             }
                         }
                     });
@@ -517,6 +745,7 @@ export class Hogares implements OnInit {
             ID: h.id,
             Cedula: h.cedula,
             Nombre: h.nombre_persona ?? '',
+            Encuestador: h.encuestador_nombre ?? '',
             Manzana: h.manzana ?? '',
             Predio: h.predio ?? '',
             Departamento: h.departamento?.nombre || `ID ${h.departamento_id}`,
@@ -538,6 +767,7 @@ export class Hogares implements OnInit {
             { wch: 8 },
             { wch: 16 },
             { wch: 24 },
+            { wch: 24 },
             { wch: 18 },
             { wch: 18 },
             { wch: 18 },
@@ -553,6 +783,20 @@ export class Hogares implements OnInit {
             { wch: 14 }
         ];
         XLSX.writeFile(workbook, `Hogares_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    }
+
+    private mapHogarWithEncuestador(hogar: Hogar): HogarWithEncuestador {
+        const normalized = this.normalizeHogarTextFields(hogar) as HogarWithEncuestador;
+        const encuestadorObj = hogar.encuesta?.encuestador;
+        const encuestadorFromRel = encuestadorObj
+            ? [encuestadorObj.nombre || encuestadorObj.nombres, encuestadorObj.apellido || encuestadorObj.apellidos].filter(Boolean).join(' ').trim()
+            : '';
+        const encuestador = (normalized as any).encuestador_nombre || encuestadorFromRel;
+
+        return {
+            ...normalized,
+            encuestador_nombre: encuestador ? this.toUpperText(encuestador) : '-'
+        };
     }
 
     private cleanPayload(payload: Partial<Hogar>): Partial<Hogar> {
@@ -578,9 +822,10 @@ export class Hogares implements OnInit {
             predio: hogar.predio !== undefined && hogar.predio !== null ? this.toUpperText(hogar.predio) : hogar.predio,
             telefono: hogar.telefono !== undefined && hogar.telefono !== null ? this.toUpperText(hogar.telefono) : hogar.telefono,
             estrato: hogar.estrato !== undefined && hogar.estrato !== null ? this.toUpperText(hogar.estrato) : hogar.estrato,
-            tipo_vivienda: hogar.tipo_vivienda !== undefined && hogar.tipo_vivienda !== null ? this.toUpperText(hogar.tipo_vivienda) : hogar.tipo_vivienda,
-            sexo: hogar.sexo !== undefined && hogar.sexo !== null ? this.toUpperText(hogar.sexo) : hogar.sexo,
-            ocupacion: hogar.ocupacion !== undefined && hogar.ocupacion !== null ? this.toUpperText(hogar.ocupacion) : hogar.ocupacion
+            tipo_vivienda: typeof hogar.tipo_vivienda == 'string' ? hogar.tipo_vivienda.trim() : hogar.tipo_vivienda,
+            sexo: typeof hogar.sexo == 'string' ? hogar.sexo.trim() : hogar.sexo,
+            ocupacion: hogar.ocupacion !== undefined && hogar.ocupacion !== null ? this.toUpperText(hogar.ocupacion) : hogar.ocupacion,
+            salario: typeof hogar.salario == 'string' ? hogar.salario.trim() : hogar.salario
         };
     }
 

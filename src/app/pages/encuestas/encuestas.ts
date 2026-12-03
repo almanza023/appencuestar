@@ -2,13 +2,14 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import * as XLSX from 'xlsx';
 import { ButtonModule } from 'primeng/button';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { DialogModule } from 'primeng/dialog';
 import { SelectModule } from 'primeng/select';
 import { TableModule } from 'primeng/table';
+import { TableLazyLoadEvent } from 'primeng/types/table';
 import { TagModule } from 'primeng/tag';
 import { ToastModule } from 'primeng/toast';
 import { DatePickerModule } from 'primeng/datepicker';
@@ -16,11 +17,11 @@ import { InputTextModule } from 'primeng/inputtext';
 import { InputNumberModule } from 'primeng/inputnumber';
 import { TextareaModule } from 'primeng/textarea';
 import { ConfirmationService, MessageService } from 'primeng/api';
-import { Encuesta, EncuestaService, EncuestaPdfResponse } from '@/app/pages/service/encuesta.service';
+import { Encuesta, EncuestaService, EncuestaPdfResponse, FiltroEncuestasPayload } from '@/app/pages/service/encuesta.service';
 import { Formulario, FormularioService, PreguntaFormulario } from '@/app/pages/service/formulario.service';
 import { CentroPoblado, CentroPobladoService } from '@/app/pages/service/centro-poblado.service';
 import { Departamento, DepartamentoService } from '@/app/pages/service/departamento.service';
-import { Hogar, HogarService } from '@/app/pages/service/hogar.service';
+import { Hogar, HogarService, PaginatedResponse } from '@/app/pages/service/hogar.service';
 import { Municipio, MunicipioService } from '@/app/pages/service/municipio.service';
 import { Respuesta, RespuestaService } from '@/app/pages/service/respuesta.service';
 import { ValorOpcionRespuesta, ValorOpcionRespuestaService } from '@/app/pages/service/valor-opcion-respuesta.service';
@@ -95,7 +96,7 @@ type ResumenCentroPoblado = {
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <div class="bg-surface-0 dark:bg-surface-800 rounded-xl border border-surface-200 dark:border-surface-700 p-5 shadow-sm">
                 <span class="text-surface-500 dark:text-surface-400 text-sm font-medium">Total Encuestas</span>
-                <div class="text-4xl font-bold mt-2">{{ encuestas().length }}</div>
+                <div class="text-4xl font-bold mt-2">{{ totalRecords() }}</div>
             </div>
             <div class="bg-surface-0 dark:bg-surface-800 rounded-xl border border-surface-200 dark:border-surface-700 p-5 shadow-sm">
                 <span class="text-surface-500 dark:text-surface-400 text-sm font-medium">Filtradas</span>
@@ -111,74 +112,37 @@ type ResumenCentroPoblado = {
             </div>
         </div>
 
-        <div class="bg-surface-0 dark:bg-surface-900 border border-surface-200 dark:border-surface-700 rounded-xl p-4 mb-5">
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                    <label class="block mb-2 font-semibold">Filtrar por Encuestador</label>
-                    <app-encuestador-select
-                        [ngModel]="filtroEncuestadorId()"
-                        (ngModelChange)="filtroEncuestadorId.set($event)"
-                        [encuestadorIdSeleccionado]="filtroEncuestadorId()"
-                    ></app-encuestador-select>
-                </div>
-                <div>
-                    <label class="block mb-2 font-semibold">Filtrar por Hogar</label>
-                    <p-select
-                        [options]="hogarFilterOptions()"
-                        optionLabel="label"
-                        optionValue="value"
-                        [ngModel]="filtroHogarId()"
-                        (ngModelChange)="filtroHogarId.set($event)"
-                        [showClear]="true"
-                        appendTo="body"
-                        placeholder="Todos los hogares"
-                        class="w-full"
-                    ></p-select>
-                </div>
-                <div class="flex items-end gap-2 pb-0.5">
-                    <p-button
-                        label="Exportar Tabla"
-                        icon="pi pi-file-excel"
-                        severity="success"
-                        [outlined]="true"
-                        (onClick)="exportarExcelTablaEncuestas()"
-                    ></p-button>
-                    <p-button
-                        label="Resumen por Encuestador"
-                        icon="pi pi-chart-bar"
-                        severity="secondary"
-                        [outlined]="true"
-                        (onClick)="resumenDialogVisible = true"
-                    ></p-button>
-                    <p-button
-                        label="Resumen por Día"
-                        icon="pi pi-calendar"
-                        severity="info"
-                        [outlined]="true"
-                        (onClick)="resumenDiaDialogVisible = true"
-                    ></p-button>
-                    <p-button
-                        label="Resumen por Ubicación"
-                        icon="pi pi-map-marker"
-                        severity="contrast"
-                        [outlined]="true"
-                        (onClick)="openResumenUbicacion()"
-                    ></p-button>
-                    @if (filtroFechaDesde() || filtroFechaHasta()) {
-                        <p-button
-                            label="Limpiar fechas"
-                            icon="pi pi-times"
-                            severity="danger"
-                            [outlined]="true"
-                            (onClick)="limpiarFechas()"
-                        ></p-button>
-                    }
-                </div>
+        @if (formularioContextoNombre()) {
+            <div class="mb-4 rounded-xl border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/20 px-4 py-3 text-blue-800 dark:text-blue-200 flex items-center gap-2">
+                <i class="pi pi-filter"></i>
+                <span class="text-sm font-medium">Filtro activo por formulario: {{ formularioContextoNombre() }}</span>
             </div>
-            <!-- Filtro por fecha -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 pt-3 border-t border-surface-200 dark:border-surface-700">
+        }
+
+        <div class="bg-surface-0 dark:bg-surface-900 border border-surface-200 dark:border-surface-700 rounded-xl p-4 mb-5">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 <div>
-                    <label class="block mb-2 font-semibold">Fecha Desde</label>
+                    <label class="block mb-2 font-semibold">Departamento</label>
+                    <app-departamento-select [ngModel]="filtroDepartamentoId()" (ngModelChange)="onFiltroDepartamentoChange($event)"></app-departamento-select>
+                </div>
+                <div>
+                    <label class="block mb-2 font-semibold">Municipio</label>
+                    <app-municipio-select
+                        [departamentoId]="filtroDepartamentoId()"
+                        [ngModel]="filtroMunicipioId()"
+                        (ngModelChange)="onFiltroMunicipioChange($event)"
+                    ></app-municipio-select>
+                </div>
+                <div>
+                    <label class="block mb-2 font-semibold">Centro Poblado</label>
+                    <app-centro-poblado-select
+                        [municipioId]="filtroMunicipioId()"
+                        [ngModel]="filtroCentroPobladoId()"
+                        (ngModelChange)="filtroCentroPobladoId.set($event)"
+                    ></app-centro-poblado-select>
+                </div>
+                <div>
+                    <label class="block mb-2 font-semibold">Fecha Inicio</label>
                     <p-datepicker
                         [ngModel]="filtroFechaDesde()"
                         (ngModelChange)="filtroFechaDesde.set($event)"
@@ -191,7 +155,7 @@ type ResumenCentroPoblado = {
                     ></p-datepicker>
                 </div>
                 <div>
-                    <label class="block mb-2 font-semibold">Fecha Hasta</label>
+                    <label class="block mb-2 font-semibold">Fecha Fin</label>
                     <p-datepicker
                         [ngModel]="filtroFechaHasta()"
                         (ngModelChange)="filtroFechaHasta.set($event)"
@@ -203,19 +167,50 @@ type ResumenCentroPoblado = {
                         class="w-full"
                     ></p-datepicker>
                 </div>
+                <div class="flex items-end">
+                    <div class="w-full rounded-lg border border-surface-200 dark:border-surface-700 bg-surface-50 dark:bg-surface-800 px-3 py-2 text-sm">
+                        <div class="font-semibold mb-1">Formulario (Topbar)</div>
+                        <div>{{ formularioContextoNombre() || 'Sin formulario seleccionado' }}</div>
+                    </div>
+                </div>
             </div>
 
-        <p-table [value]="encuestasFiltradas()" [rows]="10" [paginator]="true" [loading]="loading()" dataKey="id" [tableStyle]="{ 'min-width': '98rem' }">
+            <div class="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-surface-200 dark:border-surface-700">
+                <p-button label="Buscar" icon="pi pi-search" severity="primary" [disabled]="!formularioContextoId()" (onClick)="buscarEncuestasConFiltros()"></p-button>
+                <p-button label="Limpiar filtros" icon="pi pi-times" severity="secondary" [outlined]="true" (onClick)="limpiarFiltrosConsulta()"></p-button>
+                <p-button label="Exportar Tabla" icon="pi pi-file-excel" severity="success" [outlined]="true" (onClick)="exportarExcelTablaEncuestas()"></p-button>
+                <p-button label="Resumen por Encuestador" icon="pi pi-chart-bar" severity="secondary" [outlined]="true" (onClick)="resumenDialogVisible = true"></p-button>
+                <p-button label="Resumen por Día" icon="pi pi-calendar" severity="info" [outlined]="true" (onClick)="resumenDiaDialogVisible = true"></p-button>
+                <p-button label="Resumen por Ubicación" icon="pi pi-map-marker" severity="contrast" [outlined]="true" (onClick)="openResumenUbicacion()"></p-button>
+            </div>
+
+        <p-table
+            [value]="encuestasFiltradas()"
+            [lazy]="true"
+            [lazyLoadOnInit]="false"
+            (onLazyLoad)="onLazyLoad($event)"
+            [totalRecords]="totalRecords()"
+            [first]="first()"
+            [rows]="rows()"
+            [paginator]="true"
+            [showCurrentPageReport]="true"
+            currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} encuestas"
+            [rowsPerPageOptions]="[10, 25, 50]"
+            [loading]="loading()"
+            dataKey="id"
+            [tableStyle]="{ 'min-width': '98rem' }"
+            sortMode="multiple"
+        >
             <ng-template #header>
                 <tr>
-                    <th style="min-width: 6rem">Código</th>
-                    <th style="min-width: 14rem">Hogar</th>
+                    <th style="min-width: 6rem" pSortableColumn="id">Código <p-sortIcon field="id" /></th>
+                    <th style="min-width: 14rem" pSortableColumn="hogar_id">Hogar <p-sortIcon field="hogar_id" /></th>
                     <th style="min-width: 12rem">Departamento</th>
                     <th style="min-width: 12rem">Municipio</th>
                     <th style="min-width: 12rem">Centro Poblado</th>
                     <th style="min-width: 14rem">Encuestador</th>
-                    <th style="min-width: 12rem">Fecha y Hora</th>
-                    <th style="min-width: 8rem">Estado</th>
+                    <th style="min-width: 12rem" pSortableColumn="created_at">Fecha y Hora <p-sortIcon field="created_at" /></th>
+                    <th style="min-width: 8rem" pSortableColumn="estado_id">Estado <p-sortIcon field="estado_id" /></th>
                     <th style="min-width: 14rem">Acciones</th>
                 </tr>
             </ng-template>
@@ -224,13 +219,13 @@ type ResumenCentroPoblado = {
                 <tr>
                     <td>{{ encuesta.id }}</td>
                     <td class="uppercase">{{ getHogarLabel(encuesta) }}</td>
-                    <td class="uppercase">{{ getDepartamentoLabel(encuesta) }}</td>
-                    <td class="uppercase">{{ getMunicipioLabel(encuesta) }}</td>
-                    <td class="uppercase">{{ getCentroPobladoLabel(encuesta) }}</td>
+                    <td class="uppercase">{{ encuesta.hogar?.departamento?.nombre || '-' }}</td>
+                    <td class="uppercase">{{ encuesta.hogar?.municipio?.nombre || '-' }}</td>
+                    <td class="uppercase">{{ encuesta.hogar?.centro_poblado?.nombre || '-' }}</td>
                     <td class="uppercase">{{ getEncuestadorLabel(encuesta) }}</td>
                     <td>{{ formatDateTime(encuesta.created_at) }}</td>
                     <td>
-                        <p-tag [value]="encuesta.estado?.nombre" [severity]="estadoSeverity(encuesta.estado_id)"></p-tag>
+                        <p-tag [value]="encuesta.estado?.nombre || getEstadoTexto(encuesta.estado_id)" [severity]="estadoSeverity(encuesta.estado_id)"></p-tag>
                     </td>
                     <td>
                         <div class="flex flex-wrap gap-2">
@@ -770,6 +765,10 @@ type ResumenCentroPoblado = {
 export class Encuestas implements OnInit {
     encuestas = signal<Encuesta[]>([]);
     observaciones = signal<Observacion[]>([]);
+    totalRecords = signal(0);
+    rows = signal(25);
+    first = signal(0);
+    currentPage = signal(1);
     formularios = signal<Formulario[]>([]);
     usuarios = signal<Usuario[]>([]);
     hogares = signal<Hogar[]>([]);
@@ -777,9 +776,12 @@ export class Encuestas implements OnInit {
     municipios = signal<Municipio[]>([]);
     centrosPoblados = signal<CentroPoblado[]>([]);
     loading = signal(false);
+    formularioContextoId = signal<number | null>(null);
+    formularioContextoNombre = signal<string | null>(null);
 
-    filtroEncuestadorId = signal<number | null>(null);
-    filtroHogarId = signal<number | null>(null);
+    filtroDepartamentoId = signal<number | null>(null);
+    filtroMunicipioId = signal<number | null>(null);
+    filtroCentroPobladoId = signal<number | null>(null);
     filtroFechaDesde = signal<Date | null>(null);
     filtroFechaHasta = signal<Date | null>(null);
 
@@ -1165,34 +1167,12 @@ export class Encuestas implements OnInit {
     totalRegistrosUbicacionActivo = computed(() => this.activeResumenUbicacionTab() == 'encuestas' ? this.encuestas().length : this.observaciones().length);
 
     encuestasFiltradas = computed(() => {
-        const encuestadorId = this.filtroEncuestadorId();
-        const hogarId = this.filtroHogarId();
-        const desde = this.filtroFechaDesde();
-        const hasta = this.filtroFechaHasta();
         const currentUserId = this.authService.getCurrentUserId();
         const restringido = this.authService.isRolRestringido();
 
         return this.encuestas().filter((encuesta) => {
-            const byEncuestadorFiltro = !encuestadorId || encuesta.encuestador_id == encuestadorId;
-            const byHogar = !hogarId || encuesta.hogar_id == hogarId;
             const byEncuestador = !restringido || encuesta.encuestador_id == currentUserId;
-
-            let byFecha = true;
-            if (encuesta.created_at && (desde || hasta)) {
-                const fechaEncuesta = new Date(encuesta.created_at.substring(0, 10));
-                if (desde) {
-                    const d = new Date(desde);
-                    d.setHours(0, 0, 0, 0);
-                    if (fechaEncuesta < d) byFecha = false;
-                }
-                if (hasta && byFecha) {
-                    const h = new Date(hasta);
-                    h.setHours(23, 59, 59, 999);
-                    if (fechaEncuesta > h) byFecha = false;
-                }
-            }
-
-            return byEncuestadorFiltro && byHogar && byEncuestador && byFecha;
+            return byEncuestador;
         });
     });
 
@@ -1229,6 +1209,7 @@ export class Encuestas implements OnInit {
     ) {}
 
     ngOnInit(): void {
+        this.hydrateFormularioContexto();
         void this.loadInitialData();
     }
 
@@ -1236,21 +1217,28 @@ export class Encuestas implements OnInit {
         this.loading.set(true);
 
         try {
-            const [encuestas, observaciones, formularios, usuarios] = await Promise.all([
-                firstValueFrom(this.encuestaService.getEncuestas()),
-                firstValueFrom(this.observacionService.getAll()),
+            const formularioId = this.formularioContextoId();
+            const [encuestasResponse, observacionesResponse, formularios, usuarios] = await Promise.all([
+                firstValueFrom(
+                    formularioId
+                        ? this.encuestaService.filtrar({ formulario_id: formularioId, page: 1, per_page: this.rows() })
+                        : of<PaginatedResponse<Encuesta>>({ current_page: 1, data: [], last_page: 1, per_page: this.rows(), total: 0 })
+                ),
+                firstValueFrom(
+                    formularioId
+                        ? this.observacionService.getByFormulario(formularioId)
+                        : of<PaginatedResponse<Observacion>>({ current_page: 1, data: [], last_page: 1, per_page: 25, total: 0 })
+                ),
                 firstValueFrom(this.formularioService.getFormularios()),
                 firstValueFrom(this.usuarioService.getAll())
             ]);
 
-            this.encuestas.set(encuestas);
+            this.applyPaginatedEncuestas(encuestasResponse, 1, this.rows());
+            const observaciones = Array.isArray(observacionesResponse) ? observacionesResponse : (observacionesResponse?.data ?? []);
             this.observaciones.set(observaciones);
             this.formularios.set(formularios);
             this.usuarios.set(usuarios);
             await this.loadUbicacionData();
-            if (encuestas.length > 0) {
-                console.log('[Encuesta JSON ejemplo]', JSON.stringify(encuestas[0], null, 2));
-            }
         } catch {
             this.messageService.add({ severity: 'error', summary: 'Error', detail: 'No se pudieron cargar las encuestas.', life: 4500 });
         } finally {
@@ -1258,19 +1246,153 @@ export class Encuestas implements OnInit {
         }
     }
 
+    private hydrateFormularioContexto(): void {
+        const value = Number(localStorage.getItem('contexto_formulario_id'));
+        const nombre = (localStorage.getItem('contexto_formulario_nombre') || '').trim();
+
+        if (isNaN(value) || value <= 0) {
+            this.formularioContextoId.set(null);
+            this.formularioContextoNombre.set(null);
+            return;
+        }
+
+        this.formularioContextoId.set(value);
+        this.formularioContextoNombre.set(nombre || `ID ${value}`);
+    }
+
+    onFiltroDepartamentoChange(departamentoId: number | null): void {
+        this.filtroDepartamentoId.set(departamentoId);
+        this.filtroMunicipioId.set(null);
+        this.filtroCentroPobladoId.set(null);
+    }
+
+    onFiltroMunicipioChange(municipioId: number | null): void {
+        this.filtroMunicipioId.set(municipioId);
+        this.filtroCentroPobladoId.set(null);
+    }
+
+    limpiarFiltrosConsulta(): void {
+        this.filtroDepartamentoId.set(null);
+        this.filtroMunicipioId.set(null);
+        this.filtroCentroPobladoId.set(null);
+        this.filtroFechaDesde.set(null);
+        this.filtroFechaHasta.set(null);
+        this.buscarEncuestasConFiltros(false);
+    }
+
+    buscarEncuestasConFiltros(showWarnings = true): void {
+        this.first.set(0);
+        this.currentPage.set(1);
+        this.cargarEncuestas(1, this.rows(), showWarnings);
+    }
+
+    onLazyLoad(event: TableLazyLoadEvent): void {
+        const nextRows = event.rows ?? this.rows();
+        const nextFirst = event.first ?? 0;
+        const nextPage = Math.floor(nextFirst / nextRows) + 1;
+
+        this.first.set(nextFirst);
+        this.rows.set(nextRows);
+        this.currentPage.set(nextPage);
+
+        this.cargarEncuestas(nextPage, nextRows, false);
+    }
+
+    private cargarEncuestas(page: number, perPage: number, showWarnings = true): void {
+        const formularioId = this.formularioContextoId();
+        if (!formularioId) {
+            this.encuestas.set([]);
+            this.totalRecords.set(0);
+            this.first.set(0);
+            this.currentPage.set(1);
+            if (showWarnings) {
+                this.messageService.add({
+                    severity: 'warn',
+                    summary: 'Formulario requerido',
+                    detail: 'Debes seleccionar y guardar un formulario en el topbar antes de buscar.',
+                    life: 4500
+                });
+            }
+            return;
+        }
+
+        const payload: FiltroEncuestasPayload = {
+            formulario_id: formularioId,
+            page,
+            per_page: perPage
+        };
+
+        if (this.filtroDepartamentoId()) {
+            payload.departamento_id = this.filtroDepartamentoId() as number;
+        }
+        if (this.filtroMunicipioId()) {
+            payload.municipio_id = this.filtroMunicipioId() as number;
+        }
+        if (this.filtroCentroPobladoId()) {
+            payload.centro_poblado_id = this.filtroCentroPobladoId() as number;
+        }
+        if (this.filtroFechaDesde()) {
+            payload.fecha_inicio = this.toApiDateString(this.filtroFechaDesde());
+        }
+        if (this.filtroFechaHasta()) {
+            payload.fecha_fin = this.toApiDateString(this.filtroFechaHasta());
+        }
+
+        this.loading.set(true);
+        this.encuestaService.filtrar(payload).subscribe({
+            next: (response) => {
+                this.applyPaginatedEncuestas(response, page, perPage);
+                this.loading.set(false);
+            },
+            error: () => {
+                this.loading.set(false);
+                this.messageService.add({
+                    severity: 'error',
+                    summary: 'Error',
+                    detail: 'No se pudieron consultar las encuestas con los filtros indicados.',
+                    life: 4500
+                });
+            }
+        });
+    }
+
+    private applyPaginatedEncuestas(response: PaginatedResponse<Encuesta> | Encuesta[], fallbackPage: number, fallbackPerPage: number): void {
+        const items = Array.isArray(response) ? response : (response?.data ?? []);
+        const total = Array.isArray(response) ? items.length : (response?.total ?? items.length);
+        const resolvedPerPage = Array.isArray(response) ? fallbackPerPage : (response?.per_page || fallbackPerPage);
+        const resolvedPage = Array.isArray(response) ? fallbackPage : (response?.current_page || fallbackPage);
+        const resolvedFirst = Array.isArray(response)
+            ? (resolvedPage - 1) * resolvedPerPage
+            : response?.from
+              ? response.from - 1
+              : (resolvedPage - 1) * resolvedPerPage;
+
+        this.encuestas.set(items);
+        this.totalRecords.set(total);
+        this.rows.set(resolvedPerPage);
+        this.currentPage.set(resolvedPage);
+        this.first.set(Math.max(0, resolvedFirst));
+    }
+
+    private toApiDateString(value: Date | null): string | undefined {
+        if (!value) {
+            return undefined;
+        }
+
+        const year = value.getFullYear();
+        const month = `${value.getMonth() + 1}`.padStart(2, '0');
+        const day = `${value.getDate()}`.padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    }
+
     private async loadUbicacionData(showWarning = false): Promise<void> {
         const resultados = await Promise.allSettled([
-            firstValueFrom(this.hogarService.getAll()),
             firstValueFrom(this.departamentoService.getAll()),
             firstValueFrom(this.municipioService.getAll()),
             firstValueFrom(this.centroPobladoService.getAll())
         ]);
 
-        const [hogaresResult, departamentosResult, municipiosResult, centrosResult] = resultados;
-
-        if (hogaresResult.status === 'fulfilled') {
-            this.hogares.set(hogaresResult.value);
-        }
+        const [departamentosResult, municipiosResult, centrosResult] = resultados;
 
         if (departamentosResult.status === 'fulfilled') {
             this.departamentos.set(departamentosResult.value);
@@ -1297,7 +1419,7 @@ export class Encuestas implements OnInit {
     async openResumenUbicacion(): Promise<void> {
         if (
             this.encuestas().some((encuesta) => !!encuesta.hogar_id) &&
-            (!this.hogares().length || !this.departamentos().length || !this.municipios().length)
+            (!this.departamentos().length || !this.municipios().length || !this.centrosPoblados().length)
         ) {
             await this.loadUbicacionData(true);
         }
@@ -1424,8 +1546,6 @@ export class Encuestas implements OnInit {
 
         this.encuestaService.deleteEncuesta(encuesta.id).subscribe({
             next: () => {
-                this.encuestas.update((items) => items.filter((item) => item.id !== encuesta.id));
-
                 if (this.selectedEncuesta()?.id == encuesta.id) {
                     this.selectedEncuesta.set(null);
                     this.respuestasDetalle.set([]);
@@ -1438,6 +1558,9 @@ export class Encuestas implements OnInit {
                     detail: `Encuesta #${encuesta.id} eliminada correctamente.`,
                     life: 3500
                 });
+
+                const nextPage = this.encuestas().length <= 1 && this.currentPage() > 1 ? this.currentPage() - 1 : this.currentPage();
+                this.cargarEncuestas(nextPage, this.rows(), false);
             },
             error: () => {
                 this.messageService.add({
@@ -1482,28 +1605,11 @@ export class Encuestas implements OnInit {
         return encuesta.hogar_id ? `ID ${encuesta.hogar_id}` : '-';
     }
 
-    getDepartamentoLabel(encuesta?: Encuesta | null): string {
-        if (!encuesta) return '-';
-        const hogar = this.getHogarCompleto(encuesta);
-        return hogar ? this.getDepartamentoNombre(hogar) : '-';
-    }
-
-    getMunicipioLabel(encuesta?: Encuesta | null): string {
-        if (!encuesta) return '-';
-        const hogar = this.getHogarCompleto(encuesta);
-        return hogar ? this.getMunicipioNombre(hogar) : '-';
-    }
-
-    getCentroPobladoLabel(encuesta?: Encuesta | null): string {
-        if (!encuesta) return '-';
-        const hogar = this.getHogarCompleto(encuesta);
-        return hogar ? this.getCentroPobladoNombre(hogar) : '-';
-    }
-
-
-
     getEncuestadorLabel(encuesta?: Encuesta | null): string {
         if (!encuesta) return '-';
+        if (encuesta.encuestador_nombre?.trim()) {
+            return encuesta.encuestador_nombre.trim();
+        }
         // La relación puede venir como 'encuestador' o 'usuario' según el backend de Laravel
         const rel = encuesta.encuestador ?? encuesta.usuario ?? null;
         if (rel) {
@@ -1561,16 +1667,20 @@ export class Encuestas implements OnInit {
     }
 
     exportarExcelTablaEncuestas(): void {
-        const filasEncuestas = this.encuestasFiltradas().map((encuesta) => ({
-            Codigo: encuesta.id ?? '-',
-            Hogar: this.getHogarLabel(encuesta),
-            Departamento: this.getDepartamentoLabel(encuesta),
-            Municipio: this.getMunicipioLabel(encuesta),
-            CentroPoblado: this.getCentroPobladoLabel(encuesta),
-            Encuestador: this.getEncuestadorLabel(encuesta),
-            FechaHora: this.formatDateTime(encuesta.created_at),
-            Estado: this.getEstadoTexto(encuesta.estado_id)
-        }));
+        const filasEncuestas = this.encuestasFiltradas().map((encuesta) => {
+            const hogar = this.getHogarCompleto(encuesta);
+            return {
+                Codigo: encuesta.id ?? '-',
+                Hogar: this.getHogarLabel(encuesta),
+                Estrato: hogar?.estrato?.trim() || '-',
+                Departamento: encuesta.hogar?.departamento?.nombre?.trim() || '-',
+                Municipio: encuesta.hogar?.municipio?.nombre?.trim() || '-',
+                CentroPoblado: encuesta.hogar?.centro_poblado?.nombre?.trim() || '-',
+                Encuestador: this.getEncuestadorLabel(encuesta),
+                FechaHora: this.formatDateTime(encuesta.created_at),
+                Estado: this.getEstadoTexto(encuesta.estado_id)
+            };
+        });
 
         const filasObservaciones = this.observaciones().map((observacion) => ({
             Codigo: observacion.id ?? '-',
@@ -1586,7 +1696,7 @@ export class Encuestas implements OnInit {
         }));
 
         const wsEncuestas = XLSX.utils.json_to_sheet(filasEncuestas);
-        wsEncuestas['!cols'] = [{ wch: 10 }, { wch: 32 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 28 }, { wch: 22 }, { wch: 14 }];
+        wsEncuestas['!cols'] = [{ wch: 10 }, { wch: 32 }, { wch: 12 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 28 }, { wch: 22 }, { wch: 14 }];
 
         const wsObservaciones = XLSX.utils.json_to_sheet(filasObservaciones);
         wsObservaciones['!cols'] = [{ wch: 10 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 28 }, { wch: 14 }, { wch: 14 }, { wch: 45 }, { wch: 22 }, { wch: 14 }];
@@ -1680,7 +1790,7 @@ export class Encuestas implements OnInit {
         XLSX.writeFile(wb, `encuestas_tabla_${this.hoy()}.xlsx`);
     }
 
-    private getEstadoTexto(estadoId?: number | null): string {
+    getEstadoTexto(estadoId?: number | null): string {
         if (estadoId == 1) return 'ACTIVO';
         if (estadoId == 2) return 'INACTIVO';
         if (estadoId == 3) return 'PENDIENTE';
@@ -1689,10 +1799,13 @@ export class Encuestas implements OnInit {
 
     private getEncuestadorNombreObservacion(observacion?: Observacion | null): string {
         if (!observacion) return '-';
+        if (observacion.encuestador_nombre?.trim()) {
+            return observacion.encuestador_nombre.trim();
+        }
 
         const rel = observacion.encuestador;
         if (rel) {
-            const nombre = `${rel.nombres ?? ''} ${rel.apellidos ?? ''}`.trim();
+            const nombre = `${rel.nombres || rel.nombre || ''} ${rel.apellidos || rel.apellido || ''}`.trim();
             if (nombre) return nombre;
         }
 
@@ -1771,16 +1884,17 @@ export class Encuestas implements OnInit {
         return Number.isNaN(normalized) ? null : normalized;
     }
 
-    private getHogarCompleto(encuesta?: Encuesta | null): Hogar | null {
+    private getHogarCompleto(encuesta?: Encuesta | null): Partial<Hogar> | null {
         const hogarId = this.normalizarId(encuesta?.hogar_id);
-        if (hogarId == null) {
-            return null;
+        const cached = hogarId != null ? this.hogaresLookup().get(hogarId) : null;
+        if (cached) {
+            return cached;
         }
 
-        return this.hogaresLookup().get(hogarId) ?? null;
+        return (encuesta?.hogar as Partial<Hogar> | null | undefined) ?? null;
     }
 
-    private getDepartamentoNombre(hogar?: Hogar | null): string {
+    private getDepartamentoNombre(hogar?: Partial<Hogar> | null): string {
         const nombre = hogar?.departamento?.nombre?.trim();
         if (nombre) {
             return nombre;
@@ -1794,7 +1908,7 @@ export class Encuestas implements OnInit {
         return 'Sin departamento';
     }
 
-    private getMunicipioNombre(hogar?: Hogar | null): string {
+    private getMunicipioNombre(hogar?: Partial<Hogar> | null): string {
         const nombre = hogar?.municipio?.nombre?.trim();
         if (nombre) {
             return nombre;
@@ -1808,7 +1922,7 @@ export class Encuestas implements OnInit {
         return 'Sin municipio';
     }
 
-    private getCentroPobladoNombre(hogar?: Hogar | null): string {
+    private getCentroPobladoNombre(hogar?: Partial<Hogar> | null): string {
         const nombre = hogar?.centro_poblado?.nombre?.trim();
         if (nombre) {
             return nombre;
@@ -1914,7 +2028,7 @@ export class Encuestas implements OnInit {
             next: () => {
                 this.messageService.add({ severity: 'success', summary: 'Actualizado', detail: 'Encuestador cambiado correctamente.', life: 3000 });
                 this.closeCambiarEncuestador();
-                void this.loadInitialData();
+                this.cargarEncuestas(this.currentPage(), this.rows(), false);
             },
             error: (err) => {
                 const msg = err?.error?.message || 'No se pudo cambiar el encuestador.';
@@ -1963,7 +2077,18 @@ export class Encuestas implements OnInit {
                 this.encuestas.update((list) =>
                     list.map((e) =>
                         e.hogar_id == updated.id
-                            ? { ...e, hogar: { id: updated.id, cedula: updated.cedula, nombre_persona: updated.nombre_persona } }
+                            ? {
+                                  ...e,
+                                  hogar: {
+                                      ...e.hogar,
+                                      id: updated.id,
+                                      cedula: updated.cedula,
+                                      nombre_persona: updated.nombre_persona,
+                                      departamento: updated.departamento ?? e.hogar?.departamento,
+                                      municipio: updated.municipio ?? e.hogar?.municipio,
+                                      centro_poblado: updated.centro_poblado ?? e.hogar?.centro_poblado
+                                  }
+                              }
                             : e
                     )
                 );

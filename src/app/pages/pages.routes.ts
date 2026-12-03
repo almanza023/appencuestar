@@ -16,6 +16,10 @@ import { Encuestas } from './encuestas/encuestas';
 import { EncuestaEditar } from './encuestas/encuesta-editar';
 import { AutorizacionesDatos } from './autorizaciones-datos/autorizaciones-datos';
 import { Observaciones } from './observaciones/observaciones';
+import { ReporteEncuestas } from './reportes/reporte-encuestas';
+import { ReporteObservaciones } from './reportes/reporte-observaciones';
+import { ReporteEstadisticas } from './reportes/reporte-estadisticas';
+import { ReporteDashboard } from './reportes/reporte-dashboard';
 import { roleGuard } from '@/app/core/guards/auth.guard';
 
 export default [
@@ -36,6 +40,10 @@ export default [
     { path: 'observaciones',        component: Observaciones,       canActivate: [roleGuard] },
     { path: 'catalogos',            component: Catalogos,           canActivate: [roleGuard] },
     { path: 'autorizaciones-datos', component: AutorizacionesDatos, canActivate: [roleGuard] },
+    { path: 'reportes/encuestas',      component: ReporteEncuestas,       canActivate: [roleGuard] },
+    { path: 'reportes/observaciones',  component: ReporteObservaciones,   canActivate: [roleGuard] },
+    { path: 'reportes/estadisticas',   component: ReporteEstadisticas,    canActivate: [roleGuard] },
+    { path: 'reportes/dashboard',      component: ReporteDashboard,       canActivate: [roleGuard] },
     { path: 'mi-perfil',            component: MiPerfil },
     { path: '**', redirectTo: '/404' }
 ] as Routes;

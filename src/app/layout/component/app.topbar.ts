@@ -1,16 +1,25 @@
-import { Component, inject } from '@angular/core';
+import { Component, OnInit, inject } from '@angular/core';
 import { MenuItem } from 'primeng/api';
 import { Router, RouterModule } from '@angular/router';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { StyleClassModule } from 'primeng/styleclass';
+import { SelectModule } from 'primeng/select';
 import { AppConfigurator } from './app.configurator';
 import { LayoutService } from '@/app/layout/service/layout.service';
 import { AuthService } from '@/app/core/services/auth.service';
+import { ProyectoService } from '@/app/pages/service/proyecto.service';
+import { FormularioService } from '@/app/pages/service/formulario.service';
+
+type SelectOption = {
+    label: string;
+    value: number;
+};
 
 @Component({
     selector: 'app-topbar',
     standalone: true,
-    imports: [RouterModule, CommonModule, StyleClassModule, AppConfigurator],
+    imports: [RouterModule, CommonModule, FormsModule, StyleClassModule, SelectModule, AppConfigurator],
     template: ` <div class="layout-topbar">
         <div class="layout-topbar-logo-container">
             <button class="layout-menu-button layout-topbar-action" (click)="layoutService.onMenuToggle()">
@@ -39,6 +48,39 @@ import { AuthService } from '@/app/core/services/auth.service';
         </div>
 
         <div class="layout-topbar-actions">
+            <div class="hidden xl:flex items-center gap-2 mr-3">
+                <p-select
+                    appendTo="body"
+                    [options]="proyectosAsignados"
+                    optionLabel="label"
+                    optionValue="value"
+                    [ngModel]="selectedProyectoId"
+                    (ngModelChange)="onProyectoChange($event)"
+                    [loading]="loadingProyectos"
+                    [showClear]="true"
+                    placeholder="Proyecto"
+                    class="w-56"
+                ></p-select>
+
+                <p-select
+                    appendTo="body"
+                    [options]="formulariosAsignados"
+                    optionLabel="label"
+                    optionValue="value"
+                    [ngModel]="selectedFormularioId"
+                    (ngModelChange)="selectedFormularioId = $event"
+                    [loading]="loadingFormularios"
+                    [showClear]="true"
+                    [disabled]="!selectedProyectoId"
+                    placeholder="Formulario"
+                    class="w-56"
+                ></p-select>
+
+                <button type="button" class="layout-topbar-action" [disabled]="!canSaveSelection()" (click)="saveTopbarContext()" title="Guardar selección actual">
+                    <i class="pi pi-save"></i>
+                </button>
+            </div>
+
             <div class="layout-config-menu">
                 <button type="button" class="layout-topbar-action" (click)="toggleDarkMode()">
                     <i [ngClass]="{ 'pi ': true, 'pi-moon': layoutService.isDarkTheme(), 'pi-sun': !layoutService.isDarkTheme() }"></i>
@@ -86,12 +128,144 @@ import { AuthService } from '@/app/core/services/auth.service';
         </div>
     </div>`
 })
-export class AppTopbar {
+export class AppTopbar implements OnInit {
     items!: MenuItem[];
+
+    private readonly selectedProyectoKey = 'contexto_proyecto_id';
+    private readonly selectedFormularioKey = 'contexto_formulario_id';
+    private readonly selectedProyectoNombreKey = 'contexto_proyecto_nombre';
+    private readonly selectedFormularioNombreKey = 'contexto_formulario_nombre';
+    private readonly usuarioIdKey = 'usuario_id';
 
     layoutService = inject(LayoutService);
     private readonly authService = inject(AuthService);
     private readonly router = inject(Router);
+    private readonly proyectoService = inject(ProyectoService);
+    private readonly formularioService = inject(FormularioService);
+
+    proyectosAsignados: SelectOption[] = [];
+    formulariosAsignados: SelectOption[] = [];
+    selectedProyectoId: number | null = null;
+    selectedFormularioId: number | null = null;
+    loadingProyectos = false;
+    loadingFormularios = false;
+
+    ngOnInit(): void {
+        this.loadProyectosAsignados();
+    }
+
+    onProyectoChange(proyectoId: number | null): void {
+        this.selectedProyectoId = proyectoId;
+        this.selectedFormularioId = null;
+        this.formulariosAsignados = [];
+
+        if (!proyectoId) {
+            return;
+        }
+
+        this.loadFormulariosByProyecto(proyectoId);
+    }
+
+    canSaveSelection(): boolean {
+        return !!this.selectedProyectoId && !!this.selectedFormularioId;
+    }
+
+    saveTopbarContext(): void {
+        if (!this.selectedProyectoId || !this.selectedFormularioId) {
+            return;
+        }
+
+        const proyectoSeleccionado = this.proyectosAsignados.find((item) => item.value == this.selectedProyectoId);
+        const formularioSeleccionado = this.formulariosAsignados.find((item) => item.value == this.selectedFormularioId);
+
+        localStorage.setItem(this.selectedProyectoKey, this.selectedProyectoId.toString());
+        localStorage.setItem(this.selectedFormularioKey, this.selectedFormularioId.toString());
+
+        if (proyectoSeleccionado) {
+            localStorage.setItem(this.selectedProyectoNombreKey, proyectoSeleccionado.label);
+        }
+        if (formularioSeleccionado) {
+            localStorage.setItem(this.selectedFormularioNombreKey, formularioSeleccionado.label);
+        }
+
+        window.location.reload();
+    }
+
+    private loadProyectosAsignados(): void {
+        const usuarioId = this.getUsuarioIdFromStorage();
+        if (!usuarioId) {
+            return;
+        }
+
+        this.loadingProyectos = true;
+        this.proyectoService.getAsignados(usuarioId).subscribe({
+            next: (proyectos) => {
+                this.proyectosAsignados = proyectos
+                    .filter((proyecto) => !!proyecto.id)
+                    .map((proyecto) => ({
+                        label: proyecto.codigo ? `${proyecto.codigo} - ${proyecto.nombre}` : proyecto.nombre,
+                        value: proyecto.id as number
+                    }));
+
+                this.loadingProyectos = false;
+                this.restoreStoredSelection();
+            },
+            error: () => {
+                this.loadingProyectos = false;
+                this.proyectosAsignados = [];
+            }
+        });
+    }
+
+    private loadFormulariosByProyecto(proyectoId: number): void {
+        this.loadingFormularios = true;
+        this.formularioService.getFormulariosByProyecto(proyectoId).subscribe({
+            next: (formularios) => {
+                this.formulariosAsignados = formularios
+                    .filter((formulario) => !!formulario.id)
+                    .map((formulario) => ({
+                        label: formulario.codigo ? `${formulario.codigo} - ${formulario.nombre}` : formulario.nombre,
+                        value: formulario.id as number
+                    }));
+
+                this.loadingFormularios = false;
+                this.restoreStoredFormularioSelection();
+            },
+            error: () => {
+                this.loadingFormularios = false;
+                this.formulariosAsignados = [];
+            }
+        });
+    }
+
+    private getUsuarioIdFromStorage(): number | null {
+        const userIdFromLocalStorage = Number(localStorage.getItem(this.usuarioIdKey));
+        if (!isNaN(userIdFromLocalStorage) && userIdFromLocalStorage > 0) {
+            return userIdFromLocalStorage;
+        }
+
+        const userIdFromAuth = this.authService.getCurrentUserId();
+        if (userIdFromAuth) {
+            localStorage.setItem(this.usuarioIdKey, userIdFromAuth.toString());
+        }
+
+        return userIdFromAuth;
+    }
+
+    private restoreStoredSelection(): void {
+        const savedProyectoId = Number(localStorage.getItem(this.selectedProyectoKey));
+        if (!isNaN(savedProyectoId) && this.proyectosAsignados.some((item) => item.value == savedProyectoId)) {
+            this.selectedProyectoId = savedProyectoId;
+            this.loadFormulariosByProyecto(savedProyectoId);
+        }
+    }
+
+    private restoreStoredFormularioSelection(): void {
+        const savedFormularioId = Number(localStorage.getItem(this.selectedFormularioKey));
+        if (!isNaN(savedFormularioId) && this.formulariosAsignados.some((item) => item.value == savedFormularioId)) {
+            this.selectedFormularioId = savedFormularioId;
+        }
+    }
 
     toggleDarkMode() {
         this.layoutService.layoutConfig.update((state) => ({

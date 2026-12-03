@@ -43,7 +43,12 @@ export class TipoViviendaSelectComponent implements ControlValueAccessor, OnInit
     constructor(private catalogoService: CatalogoService) {}
 
     get selectedOption(): Opcion | null {
-        return this.opciones().find((option) => option.value == this._selectedValue()) ?? null;
+        const selected = this.normalize(this._selectedValue());
+        if (!selected) return null;
+
+        return (
+            this.opciones().find((option) => this.normalize(option.value) == selected || this.normalize(option.label) == selected) ?? null
+        );
     }
 
     set selectedOption(option: Opcion | null) {
@@ -70,11 +75,11 @@ export class TipoViviendaSelectComponent implements ControlValueAccessor, OnInit
     }
 
     setSelectedValue(value: string | null): void {
-        this._selectedValue.set(value ?? null);
+        this._selectedValue.set(this.normalize(value));
     }
 
     writeValue(val: string | null): void {
-        this._selectedValue.set(val ?? null);
+        this._selectedValue.set(this.normalize(val));
     }
 
     registerOnChange(fn: (val: string | null) => void): void {
@@ -87,5 +92,11 @@ export class TipoViviendaSelectComponent implements ControlValueAccessor, OnInit
 
     setDisabledState(isDisabled: boolean): void {
         this.isDisabled = isDisabled;
+    }
+
+    private normalize(value: string | null | undefined): string | null {
+        if (typeof value !== 'string') return null;
+        const normalized = value.trim().toUpperCase();
+        return normalized || null;
     }
 }

@@ -41,3 +41,17 @@ testem.log
 # System files
 .DS_Store
 Thumbs.db
+/.venv
+/scripts
+/manual_output
+/manual_output_autorizaciones
+/manual_output_campo
+/manual_output_config
+/manual_output_contexto
+/manual_output_reportes
+/manual_output_responder
+
+
+
+
+

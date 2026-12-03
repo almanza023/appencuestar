@@ -23,6 +23,10 @@ export class FotografiaObservacionService {
         return this.apiService.get<FotografiaObservacion[]>(this.endpoint);
     }
 
+    getByFormulario(formularioId: number): Observable<FotografiaObservacion[]> {
+        return this.apiService.get<FotografiaObservacion[]>(`${this.endpoint}/formulario/${formularioId}`);
+    }
+
     getById(id: number): Observable<FotografiaObservacion> {
         return this.apiService.getById<FotografiaObservacion>(this.endpoint, id);
     }

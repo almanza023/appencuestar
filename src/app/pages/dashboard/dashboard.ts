@@ -511,6 +511,7 @@ export class Dashboard implements OnInit {
     managementLinks: QuickAccess[] = [];
     loadingStats = false;
     statsError = '';
+    hasContextSelection = false;
 
     kpis: DashboardKpi[] = [];
     topEncuestadores: TopEncuestador[] = [];
@@ -535,6 +536,7 @@ export class Dashboard implements OnInit {
     chartMunicipioOptions: any = this.createChartOptions();
     chartCentroOptions: any = this.createChartOptions();
     chartActividadOptions: any = this.createTrendChartOptions();
+    private formularioContextoId: number | null = null;
 
     private readonly allAdminLinks: QuickAccess[] = [
         {
@@ -587,21 +589,50 @@ export class Dashboard implements OnInit {
             this.managementLinks = this.allAdminLinks;
         }
 
+        this.hasContextSelection = this.validateContextSelection();
+        if (!this.hasContextSelection) {
+            this.statsError = 'Selecciona un proyecto y un formulario en el topbar, guarda la seleccion y luego vuelve a este dashboard.';
+            return;
+        }
+
         void this.loadDashboardStats();
     }
 
+    private validateContextSelection(): boolean {
+        const proyectoId = Number(localStorage.getItem('contexto_proyecto_id'));
+        const formularioId = Number(localStorage.getItem('contexto_formulario_id'));
+        const hasFormulario = !isNaN(formularioId) && formularioId > 0;
+
+        this.formularioContextoId = hasFormulario ? formularioId : null;
+
+        return !isNaN(proyectoId) && proyectoId > 0 && hasFormulario;
+    }
+
     private async loadDashboardStats(): Promise<void> {
+        if (!this.formularioContextoId) {
+            this.statsError = 'Debes seleccionar un formulario valido para cargar el dashboard.';
+            return;
+        }
+
         this.loadingStats = true;
         this.statsError = '';
 
         try {
-            const [encuestas, observaciones, hogares] = await Promise.all([
-                firstValueFrom(this.encuestaService.getEncuestas()),
-                firstValueFrom(this.observacionService.getAll()),
-                firstValueFrom(this.hogarService.getAll())
+            const [encuestasResponse, observacionesResponse, hogaresResponse] = await Promise.all([
+                firstValueFrom(this.encuestaService.filtrar({ formulario_id: this.formularioContextoId })),
+                firstValueFrom(this.observacionService.filtrar({ formulario_id: this.formularioContextoId })),
+                firstValueFrom(this.hogarService.filtrar({ formulario_id: this.formularioContextoId }))
             ]);
 
-            this.buildKpis(encuestas, observaciones);
+            const encuestas = Array.isArray(encuestasResponse) ? encuestasResponse : (encuestasResponse?.data ?? []);
+            const observaciones = Array.isArray(observacionesResponse) ? observacionesResponse : (observacionesResponse?.data ?? []);
+            const hogares = Array.isArray(hogaresResponse) ? hogaresResponse : (hogaresResponse?.data ?? []);
+
+            const totalEncuestas = Array.isArray(encuestasResponse) ? encuestas.length : (encuestasResponse?.total ?? encuestas.length);
+            const totalObservaciones = Array.isArray(observacionesResponse) ? observaciones.length : (observacionesResponse?.total ?? observaciones.length);
+            const totalHogares = Array.isArray(hogaresResponse) ? hogares.length : (hogaresResponse?.total ?? hogares.length);
+
+            this.buildKpis(totalEncuestas, totalObservaciones, totalHogares);
             this.buildTopEncuestadores(encuestas, observaciones);
             this.buildActividad7Dias(encuestas, observaciones);
             this.buildDistribucionGeografica(encuestas, observaciones, hogares);
@@ -612,17 +643,15 @@ export class Dashboard implements OnInit {
         }
     }
 
-    private buildKpis(encuestas: Encuesta[], observaciones: Observacion[]): void {
-        const totalEncuestas = encuestas.length;
-        const totalObservaciones = observaciones.length;
+    private buildKpis(totalEncuestas: number, totalObservaciones: number, totalHogares: number): void {
         const totalActividades = totalEncuestas + totalObservaciones;
 
         const cobertura = totalEncuestas > 0 ? `${((totalObservaciones / totalEncuestas) * 100).toFixed(1)}%` : '0.0%';
         const promedio = totalEncuestas > 0 ? (totalObservaciones / totalEncuestas).toFixed(2) : '0.00';
 
         this.kpis = [
-            { label: 'Total Encuestas', value: String(totalEncuestas), hint: 'Registros de encuestas cargados' },
-            { label: 'Total Observaciones', value: String(totalObservaciones), hint: 'Registros de observaciones cargados' },
+            { label: 'Total Encuestas', value: String(totalEncuestas), hint: `Total hogares: ${totalHogares}` },
+            { label: 'Total Observaciones', value: String(totalObservaciones), hint: 'Total de observaciones registradas' },
             { label: 'Total Actividades', value: String(totalActividades), hint: 'Suma de encuestas y observaciones' },
             { label: 'Cobertura Obs/Enc', value: cobertura, hint: `Promedio obs por encuesta: ${promedio}` }
         ];
@@ -751,7 +780,7 @@ export class Dashboard implements OnInit {
 
         for (const e of encuestas) {
             const hogarId = e.hogar_id ? Number(e.hogar_id) : null;
-            const hogar = hogarId ? hogarLookup.get(hogarId) : null;
+            const hogar = (hogarId ? hogarLookup.get(hogarId) : null) ?? e.hogar ?? null;
 
             const dep = hogar?.departamento?.nombre?.trim() || (hogar?.departamento_id ? `DEP ID ${hogar.departamento_id}` : 'Sin departamento');
             const mun = hogar?.municipio?.nombre?.trim() || (hogar?.municipio_id ? `MUN ID ${hogar.municipio_id}` : 'Sin municipio');
@@ -887,6 +916,7 @@ export class Dashboard implements OnInit {
     }
 
     private getNombreEncuestadorEncuesta(encuesta: Encuesta): string {
+        if (encuesta.encuestador_nombre?.trim()) return encuesta.encuestador_nombre.trim();
         const rel = encuesta.encuestador ?? encuesta.usuario ?? null;
         if (!rel) return encuesta.encuestador_id ? `ID ${encuesta.encuestador_id}` : 'Sin encuestador';
         const nombre = `${rel.nombres || rel.nombre || ''} ${rel.apellidos || rel.apellido || ''}`.trim();
@@ -894,9 +924,10 @@ export class Dashboard implements OnInit {
     }
 
     private getNombreEncuestadorObservacion(observacion: Observacion): string {
+        if (observacion.encuestador_nombre?.trim()) return observacion.encuestador_nombre.trim();
         const rel = observacion.encuestador;
         if (!rel) return observacion.encuestador_id ? `ID ${observacion.encuestador_id}` : 'Sin encuestador';
-        const nombre = `${rel.nombres || ''} ${rel.apellidos || ''}`.trim();
+        const nombre = `${rel.nombres || rel.nombre || ''} ${rel.apellidos || rel.apellido || ''}`.trim();
         return nombre || (observacion.encuestador_id ? `ID ${observacion.encuestador_id}` : 'Sin encuestador');
     }
 
